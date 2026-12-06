@@ -18,12 +18,12 @@ export function modelLabel(messages, models, status) {
 
 function headerLabels(node, isBox, isText, depth = 0) {
   if (depth > 3) return [];
-  if (isText(node)) return [node.chunks.map(chunk => chunk.text).join("").trim()];
+  if (isText(node)) return [typeof node.plainText === "string" ? node.plainText.trim() : ""];
   if (!isBox(node)) return [];
   return node.getChildren().flatMap(child => headerLabels(child, isBox, isText, depth + 1));
 }
 
-function inspectComposer(anchor, isBox, isText) {
+function inspectComposer(anchor, isBox, isText, isScroll = () => false) {
   const parent = anchor?.parent;
   if (!anchor) return {stage:"anchor-missing"};
   if (!parent || typeof parent.getChildren !== "function") return {stage:"parent-missing"};
@@ -43,11 +43,36 @@ function inspectComposer(anchor, isBox, isText) {
   if (children.length < 2 || !isBox(children[0])) return {stage:"stack-children"};
   const fingerprint = headerLabels(children[0], isBox, isText).join("|");
   if (fingerprint !== "Subagents|Shell|esc" && fingerprint !== "Subagents|Shell|Terminals|esc") return {stage:"header-fingerprint"};
-  return {stage:"match",target:{outer,inner,stack}};
+  // The pinned JSX places Subagents immediately after the header, then Shell,
+  // optional Terminals and the hints row. Inactive tabs are hidden placeholders.
+  // Only cap the Subagents scrollbox when that exact layout is present.
+  const expectedChildren = fingerprint === "Subagents|Shell|Terminals|esc" ? 5 : 4;
+  const candidate = children[1];
+  const footer = children.at(-1);
+  const inactive = children.slice(2,-1);
+  let list;
+  if (children.length === expectedChildren && isScroll(candidate) &&
+      candidate.visible === true && isBox(footer) && footer.visible === true &&
+      footer.primaryAxis === "row" &&
+      inactive.every(node => node.visible === false)) {
+    list = candidate;
+  }
+  return {stage:"match",target:{outer,inner,stack,list,listHeight:list ? compactListHeight(list) : undefined}};
 }
 
-export function findComposer(anchor, isBox, isText) {
-  return inspectComposer(anchor, isBox, isText).target;
+export function compactListHeight(list) {
+  // One row per entry in the pinned SubagentsTab, including its empty fallback.
+  // Keep the host's five-row cap for larger lists and preserve native scrolling.
+  return Math.max(1, Math.min(5, list.getChildren().filter(node => node.visible === true).length));
+}
+
+export function findComposer(anchor, isBox, isText, isScroll) {
+  return inspectComposer(anchor, isBox, isText, isScroll).target;
+}
+
+export function sameComposer(a,b) {
+  return !!a && !!b && a.outer === b.outer && a.inner === b.inner &&
+    a.stack === b.stack && a.list === b.list;
 }
 
 const knownLabels = new Set(["Subagents","Shell","Terminals","esc","No active subagents","No inactive subagents"]);
@@ -142,7 +167,9 @@ export function restoreComposer(target) {
   // Pinned v2.3.2 defaults; these OpenTUI 0.9.12 setters have no public getters.
   // Use only in an isolated experiment, not alongside other layout modifiers.
   let ok = true;
-  for (const [node, property, value] of [[target.inner,"paddingTop",1],[target.inner,"paddingBottom",1],[target.stack,"gap",1]]) {
+  const changes = [[target.inner,"paddingTop",1],[target.inner,"paddingBottom",1],[target.stack,"gap",1]];
+  if (target.list) changes.push([target.list,"maxHeight",5]);
+  for (const [node, property, value] of changes) {
     try {
       if (node.isDestroyed !== true) node[property] = value;
     } catch {
@@ -157,6 +184,7 @@ export function shrinkComposer(target) {
     target.inner.paddingTop = 0;
     target.inner.paddingBottom = 0;
     target.stack.gap = 0;
+    if (target.list) target.list.maxHeight = target.listHeight;
     return {ok:true, restored:false};
   } catch {
     return {ok:false, restored:restoreComposer(target)};

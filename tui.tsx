@@ -2,13 +2,14 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Plugin } from "@opencode/plugin/tui";
-import { BoxRenderable, TextRenderable } from "@opentui/core";
+import { BoxRenderable, TextRenderable, ScrollBoxRenderable } from "@opentui/core";
 import { createMemo, createSignal, onMount, onCleanup, Show } from "solid-js";
-import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer } from "./poc.mjs";
+import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, sameComposer } from "./poc.mjs";
 
 type Context = Plugin.Context;
 const isBox = (node: unknown) => node instanceof BoxRenderable;
 const isText = (node: unknown) => node instanceof TextRenderable;
+const isScroll = (node: unknown) => node instanceof ScrollBoxRenderable;
 
 function ChildProbe(props: { context: Context; sessionID: string }) {
   const ctx = props.context;
@@ -43,8 +44,8 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
       const route = ctx.ui.router.current();
       const session = ctx.data.session.get(props.sessionID);
       const active = route.type === "session" && route.sessionID === props.sessionID && !!session?.parentID;
-      const next = active ? findComposer(anchor, isBox, isText) : undefined;
-      if (target && (!next || next.outer !== target.outer || next.inner !== target.inner || next.stack !== target.stack)) {
+      const next = active ? findComposer(anchor, isBox, isText, isScroll) : undefined;
+      if (target && !sameComposer(target, next)) {
         if (!restore()) {
           disabled = true;
           setState("restore failed");
@@ -55,16 +56,18 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
         setState("no match");
         return;
       }
-      if (target) return;
+      if (target && target.listHeight === next.listHeight) return;
       const result = shrinkComposer(next);
       if (!result.ok) {
+        // shrinkComposer has already attempted to restore this target.
+        target = undefined;
         disabled = true;
         setState(result.restored ? "failed; restored" : "restore failed");
         if (!result.restored) warn();
         return;
       }
       target = next;
-      setState("padding set");
+      setState(next.list ? `list ${next.listHeight}/5` : "padding set");
     } catch {
       const ok = restore();
       disabled = true;

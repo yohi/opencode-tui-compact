@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer } from "../poc.mjs";
+import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, compactListHeight, sameComposer } from "../poc.mjs";
 
 function makeFixture(labels = ["Subagents","Shell","Terminals","esc"]) {
   const box = (...children) => ({kind:"box",visible:true,getChildren:()=>children,paddingTop:1,paddingBottom:1,gap:1});
-  const text = value => ({kind:"text",chunks:[{text:value}]});
+  const text = value => ({kind:"text",visible:true,plainText:value,chunks:[]});
   const header = box(box(...labels.slice(0,-1).map(text)),text(labels.at(-1)));
   const stack = box(header,box(),box());
   const inner = box(stack);
@@ -53,14 +53,14 @@ test("diagnosis identifies header mismatch without exposing arbitrary text", ()=
   assert.equal(f.stack.gap,1);
 });
 
-test("diagnosis distinguishes chunks from plain text and leaves matcher unchanged", ()=>{
+test("host-style empty chunks and rendered plainText identify composer", ()=>{
   const f=makeFixture();
   const label=f.stack.getChildren()[0].getChildren()[0].getChildren()[0];
   label.chunks=[];
   label.plainText="Subagents";
   const d=diagnoseComposer(f.anchor,f.isBox,f.isText);
-  assert.equal(d.matchStage,"header-fingerprint");
-  assert.equal(findComposer(f.anchor,f.isBox,f.isText),undefined);
+  assert.equal(d.matchStage,"match");
+  assert.equal(findComposer(f.anchor,f.isBox,f.isText).outer,f.outer);
   assert.ok(JSON.stringify(d).includes('"plainLabel":"Subagents"'));
   assert.ok(JSON.stringify(d).includes('"chunksLabel":"empty"'));
 });
@@ -88,4 +88,146 @@ test("diagnosis is bounded on a large cyclic render tree", ()=>{
 
 test("missing anchor is a reportable observation", ()=>{
   assert.deepEqual(diagnoseComposer(undefined,()=>false,()=>false),{schema:1,matchStage:"anchor-missing",ancestors:[],truncated:false});
+});
+
+function liveFixture(count=1, tabs=3) {
+  const f=makeFixture(tabs===3?["Subagents","Shell","Terminals","esc"]:["Subagents","Shell","esc"]);
+  const header=f.stack.getChildren()[0];
+  const rows=Array.from({length:count},()=>f.box());
+  const list=f.box(...rows);
+  list.kind="scroll";
+  list.maxHeight=5;
+  list.getChildren=()=>rows;
+  const footer=f.box();
+  footer.primaryAxis="row";
+  const placeholder=()=>({visible:false});
+  const shell=placeholder();
+  const terminals=placeholder();
+  const children=tabs===3?[header,list,shell,terminals,footer]:[header,list,shell,footer];
+  f.stack.getChildren=()=>children;
+  const isBox=n=>n?.kind==="box"||n?.kind==="scroll";
+  const isScroll=n=>n?.kind==="scroll";
+  return {...f,rows,list,children,isBox,isScroll};
+}
+const match=f=>findComposer(f.anchor,f.isBox,f.isText,f.isScroll);
+
+test("observed host tree: one row, empty chunks, visible Subagents scrollbox", ()=>{
+  const f=liveFixture();
+  const t=match(f);
+  assert.equal(t.list,f.list);
+  assert.equal(t.listHeight,1);
+  assert.equal(shrinkComposer(t).ok,true);
+  assert.equal(f.inner.paddingTop,0);
+  assert.equal(f.inner.paddingBottom,0);
+  assert.equal(f.stack.gap,0);
+  assert.equal(f.list.maxHeight,1);
+  assert.equal(restoreComposer(t),true);
+  assert.equal(f.list.maxHeight,5);
+  assert.equal(f.inner.paddingTop,1);
+  assert.equal(f.stack.gap,1);
+});
+
+test("two-tab composer compacts the Subagents list", ()=>{
+  const f=liveFixture(2,2);
+  assert.equal(match(f).listHeight,2);
+});
+
+test("empty fallback is at least one row and larger lists preserve five-row cap", ()=>{
+  for(const [count,expected] of [[0,1],[1,1],[3,3],[5,5],[9,5]]) {
+    const f=liveFixture(count);
+    assert.equal(compactListHeight(f.list),expected);
+    assert.equal(shrinkComposer(match(f)).ok,true);
+    assert.equal(f.list.maxHeight,expected);
+    assert.equal(f.list.getChildren().length,count);
+  }
+});
+
+test("hidden rows are excluded from height", ()=>{
+  const f=liveFixture(3);
+  f.rows[1].visible=false;
+  assert.equal(match(f).listHeight,2);
+});
+
+test("row count changes can update the same scrollbox without replacing it", ()=>{
+  const f=liveFixture();
+  const old=match(f);
+  shrinkComposer(old);
+  f.rows.push(f.box(),f.box());
+  const next=match(f);
+  assert.equal(sameComposer(old,next),true);
+  assert.equal(next.listHeight,3);
+  assert.equal(shrinkComposer(next).ok,true);
+  assert.equal(f.list.maxHeight,3);
+  f.rows.splice(1);
+  assert.equal(shrinkComposer(match(f)).ok,true);
+  assert.equal(f.list.maxHeight,1);
+});
+
+test("Shell tab is not capped and prior Subagents list can be restored", ()=>{
+  const f=liveFixture();
+  const old=match(f);
+  shrinkComposer(old);
+  const shell=f.box();
+  shell.kind="scroll";shell.maxHeight=5;
+  f.children[1]={visible:false};
+  f.children[2]=shell;
+  const next=match(f);
+  assert.equal(next.list,undefined);
+  assert.equal(sameComposer(old,next),false);
+  assert.equal(restoreComposer(old),true);
+  assert.equal(f.list.maxHeight,5);
+  shrinkComposer(next);
+  assert.equal(shell.maxHeight,5);
+});
+
+test("Terminals tab is not capped", ()=>{
+  const f=liveFixture();
+  f.children[1]={visible:false};
+  const terminal=f.box();terminal.kind="scroll";terminal.maxHeight=5;
+  f.children[3]=terminal;
+  const t=match(f);
+  assert.equal(t.list,undefined);
+  shrinkComposer(t);
+  assert.equal(terminal.maxHeight,5);
+});
+
+test("ambiguous tab structure leaves list height unchanged", ()=>{
+  const f=liveFixture();
+  f.children[2].visible=true;
+  assert.equal(match(f).list,undefined);
+  shrinkComposer(match(f));
+  assert.equal(f.list.maxHeight,5);
+});
+
+test("rendered unexpected or missing header never falls back to stale chunks", ()=>{
+  const f=liveFixture();
+  const text=f.stack.getChildren()[0].getChildren()[0].getChildren()[0];
+  text.chunks=[{text:"Subagents"}];
+  text.plainText="Unexpected";
+  assert.equal(match(f),undefined);
+  delete text.plainText;
+  assert.equal(match(f),undefined);
+});
+
+test("partial list height setter failure restores all pinned defaults", ()=>{
+  const f=liveFixture();
+  let height=5;
+  Object.defineProperty(f.list,"maxHeight",{get:()=>height,set(value){height=value;if(value===1)throw Error("fixture");}});
+  const result=shrinkComposer(match(f));
+  assert.equal(result.ok,false);
+  assert.equal(result.restored,true);
+  assert.equal(height,5);
+  assert.equal(f.inner.paddingTop,1);
+  assert.equal(f.inner.paddingBottom,1);
+  assert.equal(f.stack.gap,1);
+});
+
+test("destroyed list is skipped when restoring a remounted tab", ()=>{
+  const f=liveFixture();
+  const old=match(f);
+  shrinkComposer(old);
+  f.list.isDestroyed=true;
+  Object.defineProperty(f.list,"maxHeight",{set(){throw Error("destroyed");}});
+  assert.equal(restoreComposer(old),true);
+  assert.equal(f.inner.paddingTop,1);
 });
