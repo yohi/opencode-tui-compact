@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Plugin } from "@opencode/plugin/tui";
 import { BoxRenderable, TextRenderable, ScrollBoxRenderable } from "@opentui/core";
 import { createMemo, createSignal, onMount, onCleanup, Show } from "solid-js";
-import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics } from "./poc.mjs";
+import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics, statusLayout, observeRenderRows } from "./poc.mjs";
 
 type Context = Plugin.Context;
 const isBox = (node: unknown) => node instanceof BoxRenderable;
@@ -26,6 +26,9 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
   });
 
   const metricsEnabled = showSessionMetrics(ctx.options);
+  const adaptive = ctx.options.adaptive === true && ctx.options.diagnostics !== true;
+  const [rows, setRows] = createSignal<number | undefined>(adaptive ? ctx.renderer.height : undefined);
+  const layout = createMemo(() => statusLayout(ctx.options, rows()));
   const [now, setNow] = createSignal(Date.now());
   // Separate history-derived metrics from the wall clock; no history scan every second.
   const observed = createMemo(() => {
@@ -98,6 +101,11 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
     }
   }
   onMount(() => {
+    if (adaptive) {
+      // Resize is emitted after OpenTUI accepts the new render dimensions.
+      // The listener is scoped to this child slot and removed on unmount.
+      onCleanup(observeRenderRows(ctx.renderer, setRows));
+    }
     if (metricsEnabled) {
       const clock = setInterval(() => setNow(Date.now()), 1000);
       onCleanup(() => clearInterval(clock));
@@ -141,10 +149,10 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
       minWidth={0}
       paddingLeft={2}
       paddingRight={2}
-      paddingBottom={mode === "dense" ? 0 : 1}
+      paddingBottom={layout().bottom}
     >
       <text fg={ctx.theme.text.muted} wrapMode="none">{label()}{showProbeState(ctx.options) ? ` · compact: ${state()}` : ""}</text>
-      <Show when={metricsEnabled}>
+      <Show when={layout().metrics}>
         <text fg={ctx.theme.text.muted} wrapMode="none">{formatSessionMetrics(execution(), observed())}</text>
       </Show>
     </box>

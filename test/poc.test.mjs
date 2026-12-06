@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, compactListHeight, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics } from "../poc.mjs";
+import { EventEmitter } from "node:events";
+import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, compactListHeight, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics, statusLayout, observeRenderRows } from "../poc.mjs";
 
 function makeFixture(labels = ["Subagents","Shell","Terminals","esc"]) {
   const box = (...children) => ({kind:"box",visible:true,getChildren:()=>children,paddingTop:1,paddingBottom:1,gap:1});
@@ -386,4 +387,74 @@ test("metrics line represents unknowns and retains elapsed / last usage semantic
   assert.equal(formatSessionMetrics(undefined,{}),"Run — · Ctx last — · Var —");
   assert.equal(formatSessionMetrics("Last run 3s",{tokens:1500,percent:15,variant:"high"}),
     "Last run 3s · Ctx last 15% · Var high");
+});
+
+test("adaptive layout is opt-in and preserves all baseline presets", () => {
+  for (const mode of ["dense","compact","comfortable","native"]) {
+    for (const metrics of [true,false]) {
+      const expected={bottom:mode==="dense"?0:1,metrics};
+      for (const adaptive of [undefined,false,"true",1,null]) {
+        assert.deepEqual(statusLayout({mode,metrics,adaptive},8),expected);
+      }
+      assert.deepEqual(statusLayout({mode,metrics,adaptive:true},21),expected);
+    }
+  }
+});
+test("adaptive thresholds save one row at 13–20 rows and a metrics row at 12 or fewer", () => {
+  const options={mode:"comfortable",metrics:true,adaptive:true};
+  for (const rows of [1,8,12]) assert.deepEqual(statusLayout(options,rows),{bottom:0,metrics:false});
+  for (const rows of [13,16,20]) assert.deepEqual(statusLayout(options,rows),{bottom:0,metrics:true});
+  for (const rows of [21,40]) assert.deepEqual(statusLayout(options,rows),{bottom:1,metrics:true});
+});
+test("adaptive never enables disabled metrics and preserves dense spacing", () => {
+  assert.deepEqual(statusLayout({adaptive:true,metrics:false},15),{bottom:0,metrics:false});
+  assert.deepEqual(statusLayout({adaptive:true,metrics:"true"},40),{bottom:1,metrics:false});
+  assert.deepEqual(statusLayout({adaptive:true,mode:"dense",metrics:true},40),{bottom:0,metrics:true});
+  assert.deepEqual(statusLayout({adaptive:true,mode:"dense",metrics:true},10),{bottom:0,metrics:false});
+});
+test("diagnostics takes precedence at every size", () => {
+  for (const mode of ["dense","compact","comfortable","native"]) {
+    for (const rows of [1,12,20,21]) {
+      assert.deepEqual(statusLayout({adaptive:true,metrics:true,diagnostics:true,mode},rows),
+        {bottom:mode==="dense"?0:1,metrics:false});
+    }
+  }
+});
+test("invalid or missing render height preserves original layout", () => {
+  for (const rows of [undefined,null,0,-1,1.5,"10",NaN,Infinity]) {
+    assert.deepEqual(statusLayout({adaptive:true,metrics:true,mode:"comfortable"},rows),{bottom:1,metrics:true});
+  }
+});
+test("resize observation reads accepted geometry, supports shrinking and growing", () => {
+  const renderer=Object.assign(new EventEmitter(),{height:40,width:100});
+  const options={adaptive:true,metrics:true,mode:"comfortable"};
+  const layouts=[];
+  const dispose=observeRenderRows(renderer,rows=>layouts.push(statusLayout(options,rows)));
+  for (const height of [20,12,13,21]) {
+    renderer.height=height;
+    renderer.emit("resize",100,height);
+  }
+  assert.deepEqual(layouts,[
+    {bottom:1,metrics:true},{bottom:0,metrics:true},{bottom:0,metrics:false},
+    {bottom:0,metrics:true},{bottom:1,metrics:true},
+  ]);
+  dispose();
+  assert.equal(renderer.listenerCount("resize"),0);
+  renderer.height=8;
+  renderer.emit("resize",100,8);
+  assert.equal(layouts.length,5);
+});
+test("resize listener lifetimes are independent and initial read failure is cleaned up", () => {
+  const renderer=Object.assign(new EventEmitter(),{height:22});
+  let a=0,b=0;
+  const removeA=observeRenderRows(renderer,()=>a++);
+  const removeB=observeRenderRows(renderer,()=>b++);
+  removeA();
+  renderer.emit("resize");
+  assert.equal(a,1);
+  assert.equal(b,2);
+  assert.throws(()=>observeRenderRows(renderer,()=>{throw Error("initial read failed");}),/initial read failed/);
+  assert.equal(renderer.listenerCount("resize"),1);
+  removeB();
+  assert.equal(renderer.listenerCount("resize"),0);
 });
