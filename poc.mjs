@@ -6,12 +6,14 @@ export function modelLabel(messages, models, status) {
   const msg = messages.findLast(item => item.type === "assistant");
   const provider = cleanText(msg?.model?.providerID);
   const id = cleanText(msg?.model?.id);
-  if (!provider || !id) return "Model: pending";
+  const state = status === "running" ? "Running" : status === "idle" ? "Idle" : "Unknown";
+  if (!provider || !id) return `${state} · Model: pending`;
   const model = models?.find(item => item.providerID === msg.model.providerID && item.id === msg.model.id);
   const name = cleanText(model?.name);
-  const active = status === "running" && msg.time?.completed === undefined;
   const label = name ? `${name} (${provider})` : `${provider}/${id}`;
-  return `${active ? "Model" : "Last model"}: ${label}`;
+  // A running session may be executing tools between assistant messages.
+  // This is the latest observed model, not a prediction of the next call.
+  return `${state} · ${status === "idle" ? "Last model" : "Observed model"}: ${label}`;
 }
 
 function headerLabels(node, isBox, isText, depth = 0) {
@@ -21,27 +23,119 @@ function headerLabels(node, isBox, isText, depth = 0) {
   return node.getChildren().flatMap(child => headerLabels(child, isBox, isText, depth + 1));
 }
 
-export function findComposer(anchor, isBox, isText) {
+function inspectComposer(anchor, isBox, isText) {
   const parent = anchor?.parent;
-  if (!parent || typeof parent.getChildren !== "function") return;
+  if (!anchor) return {stage:"anchor-missing"};
+  if (!parent || typeof parent.getChildren !== "function") return {stage:"parent-missing"};
   const siblings = parent.getChildren();
   const index = siblings.indexOf(anchor);
-  if (index < 0) return;
-  // Only the immediate next sibling of our session.composer.top marker.
+  if (index < 0) return {stage:"anchor-not-in-parent"};
   const outer = siblings[index + 1];
-  if (!isBox(outer) || outer.visible !== true) return;
+  if (!isBox(outer)) return {stage:"next-sibling-not-box"};
+  if (outer.visible !== true) return {stage:"outer-hidden"};
   const outerChildren = outer.getChildren();
-  if (outerChildren.length !== 1 || !isBox(outerChildren[0])) return;
+  if (outerChildren.length !== 1 || !isBox(outerChildren[0])) return {stage:"outer-children"};
   const inner = outerChildren[0];
   const innerChildren = inner.getChildren();
-  if (innerChildren.length !== 1 || !isBox(innerChildren[0])) return;
+  if (innerChildren.length !== 1 || !isBox(innerChildren[0])) return {stage:"inner-children"};
   const stack = innerChildren[0];
   const children = stack.getChildren();
-  if (children.length < 2 || !isBox(children[0])) return;
-  const labels = headerLabels(children[0], isBox, isText);
-  const fingerprint = labels.join("|");
-  if (fingerprint !== "Subagents|Shell|esc" && fingerprint !== "Subagents|Shell|Terminals|esc") return;
-  return {outer, inner, stack};
+  if (children.length < 2 || !isBox(children[0])) return {stage:"stack-children"};
+  const fingerprint = headerLabels(children[0], isBox, isText).join("|");
+  if (fingerprint !== "Subagents|Shell|esc" && fingerprint !== "Subagents|Shell|Terminals|esc") return {stage:"header-fingerprint"};
+  return {stage:"match",target:{outer,inner,stack}};
+}
+
+export function findComposer(anchor, isBox, isText) {
+  return inspectComposer(anchor, isBox, isText).target;
+}
+
+const knownLabels = new Set(["Subagents","Shell","Terminals","esc","No active subagents","No inactive subagents"]);
+const knownKinds = new Set(["BoxRenderable","TextRenderable","ScrollBoxRenderable","TextNodeRenderable","RootTextNodeRenderable","TextBufferRenderable","SlotRenderable","LayoutRenderable"]);
+function allowedLabel(value) {
+  if (typeof value !== "string") return "unavailable";
+  const text = value.trim();
+  return knownLabels.has(text) ? text : text === "" ? "empty" : "other";
+}
+function dimension(value) {
+  return typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 1000000 ? value : null;
+}
+
+// Bounded snapshot around our own marker. Never serialize arbitrary nodes.
+export function diagnoseComposer(anchor, isBox, isText) {
+  let matchStage;
+  try { matchStage = inspectComposer(anchor, isBox, isText).stage; }
+  catch { matchStage = "inspection-error"; }
+  const result = {schema:1,matchStage,ancestors:[],truncated:false};
+  let budget = 160;
+  const visited = new Set();
+  function describe(node, depth) {
+    if (!node || budget <= 0 || visited.has(node)) {
+      result.truncated = true;
+      return null;
+    }
+    budget--;
+    visited.add(node);
+    const kind = node.constructor?.name;
+    const entry = {
+      kind:knownKinds.has(kind) ? kind : isText(node) ? "text" : isBox(node) ? "box" : "other",
+      anchor:node === anchor,
+      visible:typeof node.visible === "boolean" ? node.visible : null,
+      x:dimension(node.x),y:dimension(node.y),
+      width:dimension(node.width),height:dimension(node.height),
+      axis:["row","column"].includes(node.primaryAxis) ? node.primaryAxis : null,
+    };
+    if (isText(node)) {
+      try {
+        const size = node.textLength;
+        if (typeof size === "number" && size > 64) {
+          entry.chunksLabel = entry.plainLabel = "other";
+        } else {
+          const chunks = node.chunks;
+          entry.chunksLabel = Array.isArray(chunks) && chunks.length <= 16
+            ? allowedLabel(chunks.map(chunk => chunk.text).join("")) : "unavailable";
+          entry.plainLabel = allowedLabel(node.plainText);
+        }
+      } catch { entry.textRead = "unavailable"; }
+      return entry;
+    }
+    if (typeof node.getChildren !== "function") return entry;
+    const children = node.getChildren();
+    entry.childCount = children.length;
+    if (depth <= 0) {
+      if (children.length) result.truncated = true;
+      return entry;
+    }
+    if (children.length > 12) result.truncated = true;
+    entry.children = [];
+    for (const child of children.slice(0,12)) {
+      if (budget <= 0) { result.truncated = true; break; }
+      entry.children.push(describe(child, depth-1));
+    }
+    return entry;
+  }
+  try {
+    let child = anchor;
+    const seenParents = new Set();
+    for (let level=0; level<3 && child?.parent; level++) {
+      const parent = child.parent;
+      if (seenParents.has(parent) || typeof parent.getChildren !== "function") break;
+      seenParents.add(parent);
+      const siblings = parent.getChildren();
+      const index = siblings.indexOf(child);
+      const neighborhood = {level,childIndex:index,childCount:siblings.length,siblings:[]};
+      result.ancestors.push(neighborhood);
+      if (index < 0) break;
+      // Prefer subsequent siblings; do not walk conversation above the marker.
+      for (let i=index; i<Math.min(index+7,siblings.length); i++) {
+        if (budget <= 0) { result.truncated = true; break; }
+        neighborhood.siblings.push({offset:i-index,tree:describe(siblings[i],6)});
+      }
+      if (siblings.length > index+7) result.truncated = true;
+      child = parent;
+    }
+  } catch { result.readError = true; }
+  return result;
 }
 
 export function restoreComposer(target) {

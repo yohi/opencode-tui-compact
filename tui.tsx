@@ -1,7 +1,10 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Plugin } from "@opencode/plugin/tui";
 import { BoxRenderable, TextRenderable } from "@opentui/core";
 import { createMemo, createSignal, onMount, onCleanup, Show } from "solid-js";
-import { modelLabel, findComposer, shrinkComposer, restoreComposer } from "./poc.mjs";
+import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer } from "./poc.mjs";
 
 type Context = Plugin.Context;
 const isBox = (node: unknown) => node instanceof BoxRenderable;
@@ -69,6 +72,28 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
     }
   }
   onMount(() => {
+    // Diagnostics takes precedence over layout mutation.
+    if (ctx.options.diagnostics === true) {
+      setState("diagnostic pending");
+      const timer = setTimeout(() => {
+        try {
+          const route = ctx.ui.router.current();
+          const session = ctx.data.session.get(props.sessionID);
+          if (route.type !== "session" || route.sessionID !== props.sessionID || !session?.parentID) return;
+          const snapshot = diagnoseComposer(anchor, isBox, isText);
+          const directory = mkdtempSync(join(tmpdir(), "opencode-tui-compact-"));
+          const path = join(directory, "composer.json");
+          writeFileSync(path, JSON.stringify(snapshot, null, 2) + "\n", {mode:0o600,flag:"wx"});
+          setState("diagnostic saved");
+          ctx.ui.toast.show({title:"TUI compact diagnostic",message:path,variant:"info"});
+        } catch {
+          setState("diagnostic failed");
+          ctx.ui.toast.show({title:"TUI compact diagnostic",message:"Could not save diagnostic snapshot.",variant:"warning"});
+        }
+      }, 1500);
+      onCleanup(() => clearTimeout(timer));
+      return;
+    }
     if (ctx.options.compact !== true) return;
     setState("probing");
     // Renderer tree may not yet exist at Solid mount; bounded scan of one sibling.
