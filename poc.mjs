@@ -24,6 +24,35 @@ export function showSessionMetrics(options = {}) {
   return options.metrics === true && options.diagnostics !== true;
 }
 
+/**
+ * Only plugin-owned layout is adaptive. Unknown geometry, diagnostics, and
+ * non-boolean opt-ins preserve the original layout. Thresholds are render rows
+ * (not screen pixels, child count, or the marker's changing own height).
+ */
+export function statusLayout(options = {}, rows) {
+  const normal = {bottom: resolveMode(options) === "dense" ? 0 : 1, metrics: showSessionMetrics(options)};
+  if (options.adaptive !== true || options.diagnostics === true ||
+      !Number.isSafeInteger(rows) || rows <= 0 || rows > 20) return normal;
+  return {bottom: 0, metrics: normal.metrics && rows > 12};
+}
+
+/**
+ * Observe the pinned OpenTUI renderer's accepted geometry. Register before
+ * reading initial height so resize between mount and first read is not lost.
+ * The caller owns cleanup; the callback never mutates native renderer layout.
+ */
+export function observeRenderRows(renderer, update) {
+  const sync = () => update(renderer.height);
+  renderer.on("resize", sync);
+  try {
+    sync();
+  } catch (error) {
+    renderer.removeListener("resize", sync);
+    throw error;
+  }
+  return () => renderer.removeListener("resize", sync);
+}
+
 const validTimestamp = value => Number.isSafeInteger(value) && value > 0;
 
 function formatDuration(ms) {

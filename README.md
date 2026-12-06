@@ -40,7 +40,26 @@ Source contracts (pinned OpenCode 2.3.2 source):
 - [Assistant model and usage schema](https://github.com/anomalyco/opencode/blob/c0ad18b402eb2827fc1ee71c171b1177b3fc02d1/packages/schema/src/session-message.ts)
 - [Context usage calculation](https://github.com/anomalyco/opencode/blob/c0ad18b402eb2827fc1ee71c171b1177b3fc02d1/packages/tui/src/util/session.ts) and [usage boundary selection](https://github.com/anomalyco/opencode/blob/c0ad18b402eb2827fc1ee71c171b1177b3fc02d1/packages/client/src/solid/usage.ts).
 
-Phase 2 metrics still require a short live child run to verify timer updates, reported context/variant, visual fit and idle freeze. Disabling metrics restores the original status-line height on reload; the existing renderer restoration limitation is unchanged.
+Owner screenshots on 2026-12-06 confirmed per-child execution-time updates, idle duration display, reported context percentage, default variant and root non-interference. Very short panes clipped some native Composer content. Prolonged idle observation, resize/restore and TSX type checking remain unverified. Disabling metrics restores the original status-line height on reload; the existing renderer restoration limitation is unchanged.
+
+## Optional adaptive status layout
+
+```json
+{"package": "/absolute/path/opencode-tui-compact", "options": {"mode": "comfortable", "metrics": true, "adaptive": true}}
+```
+
+When enabled, the plugin adjusts only its own status slot to the accepted renderer height (rows), retaining the original model/status line at every size. It listens to the public resize event and removes the listener when the child slot unmounts.
+
+| Render height | Status line | Metrics line (if enabled) | Plugin bottom spacing |
+| --- | --- | --- | --- |
+| 21 or more rows | shown | shown | preset default |
+| 13–20 rows | shown | shown | 0 |
+| 1–12 rows | shown | hidden | 0 |
+| Unknown/invalid height | shown | preset behavior | preset default |
+
+These are initial heuristics, not measured fit guarantees. Compared with comfortable/compact plus metrics, the shortest tier saves two plugin-owned rows; dense saves one. The original Composer spacing, five-row list cap, native scrolling, selection, input and restoration are unchanged. Very short panes may still clip native content. This does not manage Herdr panes or resize them. The adaptive option is off by default and only literal true enables it; diagnostics disables adaptation. It never enables metrics when metrics is off. The row and gap return when space increases without restarting the TUI. Native mode still makes no renderer-tree writes.
+
+Source: pinned [OpenTUI CliRenderer public height and resize event](https://github.com/anomalyco/opentui/blob/00c3a441dd50ce33660f73e7515cfabe744bdb0b/packages/core/src/renderer.ts). Verify on the actual host by shrinking and expanding a child pane and checking the original Root, status row, and input behavior. Event listener behavior is unit-tested; actual TSX mount/resize/unmount and screen fit require host evidence.
 
 ## Local installation and validation (Linux, user-controlled)
 
