@@ -105,6 +105,6 @@ Read that tag's README and release notes, retain compatible options, and relaunc
 
 ## Development
 
-`npm test` runs the dependency-free Node logic tests. `npm run typecheck` installs exact direct development dependencies in a disposable directory and checks TSX against published host types; it is not required for plugin installation. See [development and release procedures](docs/development.md).
+`npm test` runs the dependency-free Node logic tests. `npm run typecheck` installs lockfile-pinned development dependencies with npm ci in a disposable directory and checks TSX against published host types; it is not required for plugin installation. See [development and release procedures](docs/development.md).
 
 MIT licensed. The package is private; installation is from source, not an npm publication.
