@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Plugin } from "@opencode/plugin/tui";
 import { BoxRenderable, TextRenderable, ScrollBoxRenderable } from "@opentui/core";
 import { createMemo, createSignal, onMount, onCleanup, Show } from "solid-js";
-import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics, statusLayout, observeRenderRows, planComposer, sameComposerPlan } from "./poc.mjs";
+import { modelStatusParts, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, sessionMetricParts, toneColor, displayOptions, statusLayout, observeRenderRows, planComposer, sameComposerPlan } from "./poc.mjs";
 
 type Context = Plugin.Context;
 const isBox = (node: unknown) => node instanceof BoxRenderable;
@@ -15,13 +15,15 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
   const ctx = props.context;
   const mode = resolveMode(ctx.options);
   const [state, setState] = createSignal("off");
+  const display = displayOptions(ctx.options);
   const label = createMemo(() => {
     const session = ctx.data.session.get(props.sessionID);
-    return modelLabel(
+    return modelStatusParts(
       ctx.data.session.message.list(props.sessionID),
       ctx.data.location.model.list(session?.location ?? ctx.location),
       ctx.data.session.status(props.sessionID),
       session?.agent,
+      ctx.options,
     );
   });
 
@@ -32,7 +34,7 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
   const [now, setNow] = createSignal(Date.now());
   // Separate history-derived metrics from the wall clock; no history scan every second.
   const observed = createMemo(() => {
-    if (!metricsEnabled) return {};
+    if (!metricsEnabled || (!display.context && !display.variant)) return {};
     const session = ctx.data.session.get(props.sessionID);
     if (!session?.parentID) return {};
     return observedModelMetrics(
@@ -42,11 +44,14 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
     );
   });
   const execution = createMemo(() => {
-    if (!metricsEnabled) return undefined;
+    if (!metricsEnabled || !display.elapsed) return undefined;
     const session = ctx.data.session.get(props.sessionID);
     if (!session?.parentID) return undefined;
     return executionLabel(session.time, ctx.data.session.status(props.sessionID), now());
   });
+
+  const metricsParts = createMemo(() => sessionMetricParts(execution(), observed(), ctx.options));
+  const color = (tone: string) => toneColor(ctx.theme, tone);
 
   let anchor: BoxRenderable | undefined;
   let applied: ReturnType<typeof planComposer> | undefined;
@@ -110,7 +115,7 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
       // The listener is scoped to this child slot and removed on unmount.
       onCleanup(observeRenderRows(ctx.renderer, setRows));
     }
-    if (metricsEnabled) {
+    if (metricsEnabled && display.elapsed) {
       const clock = setInterval(() => setNow(Date.now()), 1000);
       onCleanup(() => clearInterval(clock));
     }
@@ -155,9 +160,13 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
       paddingRight={2}
       paddingBottom={layout().bottom}
     >
-      <text fg={ctx.theme.text.muted} wrapMode="none">{label()}{showProbeState(ctx.options) ? ` · compact: ${state()}` : ""}</text>
+      <text fg={ctx.theme.text.muted} wrapMode="none">
+        <span style={{fg: color(label().tone)}}>{label().state}</span>{label().detail}{showProbeState(ctx.options) ? ` · compact: ${state()}` : ""}
+      </text>
       <Show when={layout().metrics}>
-        <text fg={ctx.theme.text.muted} wrapMode="none">{formatSessionMetrics(execution(), observed())}</text>
+        <text fg={ctx.theme.text.muted} wrapMode="none">
+          <span style={{fg: color(metricsParts()[0]?.tone ?? "muted")}}>{metricsParts()[0]?.text ?? ""}</span>{metricsParts().length > 1 ? " · " : ""}<span style={{fg: color(metricsParts()[1]?.tone ?? "muted")}}>{metricsParts()[1]?.text ?? ""}</span>{metricsParts().length > 2 ? " · " : ""}<span style={{fg: color(metricsParts()[2]?.tone ?? "muted")}}>{metricsParts()[2]?.text ?? ""}</span>
+        </text>
       </Show>
     </box>
   );

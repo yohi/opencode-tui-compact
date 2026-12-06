@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EventEmitter } from "node:events";
-import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, compactListHeight, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics, statusLayout, observeRenderRows, planComposer, sameComposerPlan } from "../poc.mjs";
+import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, compactListHeight, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics, statusLayout, observeRenderRows, planComposer, sameComposerPlan, displayOptions, statusTone, contextTone, toneColor, modelStatusParts, sessionMetricParts } from "../poc.mjs";
 
 function makeFixture(labels = ["Subagents","Shell","Terminals","esc"]) {
   const box = (...children) => ({kind:"box",visible:true,getChildren:()=>children,paddingTop:1,paddingBottom:1,gap:1});
@@ -570,4 +570,78 @@ test("adaptive setter failure restores pinned native defaults", ()=>{
   assert.equal(f.inner.paddingTop,1);
   assert.equal(f.inner.paddingBottom,1);
   assert.equal(f.stack.gap,1);
+});
+
+test("display defaults and invalid fields preserve the original text", ()=>{
+  const defaults=displayOptions();
+  assert.deepEqual(defaults,{agent:true,provider:true,elapsed:true,context:true,variant:true,model:"name",metricOrder:["elapsed","context","variant"],colors:false});
+  for(const display of [null,[],true,"false",{agent:0,provider:"false",elapsed:null,context:1,variant:"false",model:"invalid",metricOrder:["elapsed","elapsed","variant"]}]) {
+    assert.deepEqual(displayOptions({display}),defaults);
+  }
+  assert.deepEqual(displayOptions({statusColors:"true"}),defaults);
+});
+test("display flags omit only explicitly disabled agent and provider", ()=>{
+  const msg=[{type:"assistant",agent:"general",model:{providerID:"p",id:"m"}}];
+  const models=[{providerID:"p",id:"m",name:"Model M"}];
+  assert.equal(modelLabel(msg,models,"idle",undefined,{display:{agent:false,provider:false}}),"Idle · Last: Model M");
+  assert.equal(modelLabel(msg,[],"running",undefined,{display:{provider:false}}),"Running · General · m");
+  assert.equal(modelLabel([],[],"running","general",{display:{agent:false,provider:false}}),"Running · Model: pending");
+  assert.equal(modelLabel(msg,models,"idle",undefined,{display:{model:"id"}}),"Idle · General · Last: p/m");
+});
+test("status tones retain text and distinguish running idle unknown", ()=>{
+  for(const [state,label,tone] of [["running","Running","success"],["idle","Idle","muted"],["unexpected","Unknown","info"]]) {
+    const p=modelStatusParts([],[],state,"general",{statusColors:true});
+    assert.deepEqual(p,{state:label,tone,detail:" · General · Model: pending"});
+    assert.equal(statusTone(state,false),"muted");
+  }
+});
+test("context tone uses recorded percentage thresholds without clamping", ()=>{
+  for(const [percent,tone] of [[0,"success"],[79,"success"],[80,"warning"],[94,"warning"],[95,"error"],[100,"error"],[130,"error"]]) {
+    assert.equal(contextTone({tokens:1000,percent},true),tone);
+    assert.equal(contextTone({tokens:1000,percent},false),"muted");
+  }
+  for(const m of [{},{tokens:1000},{percent:95},{tokens:0,percent:95},{tokens:1000,percent:NaN},{tokens:1000,percent:Infinity},{tokens:1000,percent:-1},{tokens:1000,percent:"95"}]) {
+    assert.equal(contextTone(m,true),"muted");
+  }
+});
+test("theme tone resolves semantic feedback and falls back to muted", ()=>{
+  const theme={text:{muted:"gray",feedback:{success:{base:"green"},warning:{base:"yellow"},error:{base:"red"},info:{base:"blue"}}}};
+  for(const [tone,color] of [["muted","gray"],["success","green"],["warning","yellow"],["error","red"],["info","blue"],["constructor","gray"]]) {
+    assert.equal(toneColor(theme,tone),color);
+  }
+  assert.equal(toneColor({text:{muted:"fallback"}},"error"),"fallback");
+  theme.text.feedback.success.base="new-green";
+  assert.equal(toneColor(theme,"success"),"new-green");
+});
+test("metric fields are independent and separators remain correct", ()=>{
+  const m={tokens:1000,percent:80,variant:"high"};
+  const options={metrics:true,statusColors:true,display:{elapsed:false,variant:false}};
+  assert.deepEqual(sessionMetricParts("Run 3s",m,options),[{text:"Ctx last 80%",tone:"warning"}]);
+  assert.equal(formatSessionMetrics("Run 3s",m,options),"Ctx last 80%");
+  assert.equal(formatSessionMetrics(undefined,{}, {display:{context:false}}),"Run — · Var —");
+  assert.equal(formatSessionMetrics("Run 3s",m,{display:{elapsed:false,context:false,variant:false}}),"");
+});
+test("metric ordering requires a complete unique permutation and filters disabled items", ()=>{
+  const m={tokens:1000,percent:2,variant:"high"};
+  const order=["variant","context","elapsed"];
+  assert.equal(formatSessionMetrics("Run 3s",m,{display:{metricOrder:order,context:false}}),"Var high · Run 3s");
+  assert.deepEqual(order,["variant","context","elapsed"]);
+  for(const metricOrder of [[],["context","elapsed"],["variant","context","other"],["elapsed","elapsed","variant"],"variant"]) {
+    assert.equal(formatSessionMetrics("Run 3s",m,{display:{metricOrder}}),"Run 3s · Ctx last 2% · Var high");
+  }
+});
+test("all metrics disabled consumes no row and cannot override adaptive or master switch", ()=>{
+  const display={elapsed:false,context:false,variant:false};
+  assert.equal(showSessionMetrics({metrics:true,display}),false);
+  for(const rows of [8,16,40]) assert.equal(statusLayout({metrics:true,adaptive:true,display},rows).metrics,false);
+  assert.equal(showSessionMetrics({metrics:false,display:{elapsed:true}}),false);
+  assert.equal(showSessionMetrics({metrics:true,display:{elapsed:false,context:false}}),true);
+  assert.equal(statusLayout({metrics:true,adaptive:true,display:{elapsed:false}},8).metrics,false);
+});
+test("diagnostic mode preserves status text and suppresses metrics and colors", ()=>{
+  const options={diagnostics:true,statusColors:true,metrics:true,display:{agent:false,provider:false,elapsed:false,model:"id",metricOrder:["variant","context","elapsed"]}};
+  assert.deepEqual(displayOptions(options),displayOptions());
+  assert.equal(showSessionMetrics(options),false);
+  assert.equal(modelLabel([],[],"running","general",options),"Running · General · Model: pending");
+  assert.equal(modelStatusParts([],[],"running","general",options).tone,"muted");
 });

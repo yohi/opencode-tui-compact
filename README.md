@@ -79,6 +79,28 @@ The actual cap never exceeds the number of visible entries (minimum 1). Expansio
 
 These thresholds are initial heuristics, not a fit guarantee. The [pinned native SubagentsTab](https://github.com/anomalyco/opencode/blob/c0ad18b402eb2827fc1ee71c171b1177b3fc02d1/packages/tui/src/routes/session/composer/subagents-tab.tsx) scrolls selection into view when moving or mounting; it does not explicitly re-center on every viewport resize. A selected row may temporarily be off-screen after shrink until native navigation is used. Do not interrupt an off-screen selection without verifying its identity. Check keyboard/mouse navigation, selection visibility, active/inactive filters and Shell/Terminals on the host; if unusable disable adaptiveComposer and restart the TUI. Unit tests do not establish host scrolling or selection behavior. Extremely short panes can still clip the list or hints.
 
+## Optional status styling and display customization (Phase 2-D)
+
+```json
+{"package": "/absolute/path/opencode-tui-compact", "options": {
+  "mode": "comfortable",
+  "metrics": true,
+  "adaptive": true,
+  "adaptiveComposer": true,
+  "statusColors": true,
+  "display": {"agent": true, "provider": true, "elapsed": true, "context": true, "variant": true}
+}}
+```
+
+Default text, rows and muted color remain unchanged. Only literal `statusColors: true` enables semantic color for the status word and recorded Context field. Running uses theme success, Idle muted, Unknown info. Context uses success below 80%, warning at 80–94%, error at 95% or more; unknown usage/limit uses muted. These thresholds are advisory based on the last reported usage, not a prediction of exhaustion. All colors resolve from the active [pinned OpenCode theme](https://github.com/anomalyco/opencode/blob/c0ad18b402eb2827fc1ee71c171b1177b3fc02d1/packages/theme/src/tui/types.ts) at render time; missing semantic tokens fall back to muted.
+
+The optional `display` object accepts:
+- `agent`, `provider`, `elapsed`, `context`, `variant`: only literal false hides the field; otherwise enabled.
+- `model: "id"`: use the observed model ID rather than catalog display name. Default is `"name"`; missing catalog names fall back to the ID. With provider disabled, only the name/ID is shown (possible ambiguity is intentional).
+- `metricOrder: ["variant", "context", "elapsed"]`: optional exact permutation of the three metric names. Disabled fields are omitted; invalid or incomplete arrays use the default elapsed/context/variant order.
+
+The status and observed model identity (or pending marker) cannot be hidden. `metrics: true` is still required for the second row. If all three metric fields are hidden the second row is absent. The elapsed timer is not started when elapsed is hidden. Adaptive layout still suppresses the metrics row in small panes. Diagnostics ignores styling and display customization and suppresses metrics. No renderer adapter, native selection, Herdr, network or release workflow changes. Live TSX rendering and theme switching are not established by the unit tests.
+
 ## Local installation and validation (Linux, user-controlled)
 
 Use the master branch for development or a published release tag for a fixed version. Clone into a separate checkout. Use an **isolated** OpenCode 2.3.2 TUI/config/service (do not alter your existing service or global config). No npm install/build is required for the probe: the native Bun TUI loader supports local TSX and shared host runtime imports in the pinned upstream tests. The initial revision loaded successfully on the owner's OpenCode 2.3.2 host.
