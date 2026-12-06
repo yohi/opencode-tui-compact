@@ -185,7 +185,7 @@ export default Plugin.define({
           return route.type === "session" && route.sessionID === props.sessionID &&
             !!context.data.session.get(props.sessionID)?.parentID;
         })()} keyed>
-          {() => <ChildProbe context={context} sessionID={props.sessionID} />}
+          {(_active: boolean) => <ChildProbe context={context} sessionID={props.sessionID} />}
         </Show>
       ),
     });
