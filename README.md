@@ -1,6 +1,6 @@
 # OpenCode TUI Compact
 
-**Experimental source-only plugin; Phase 1 alpha preparation, not a released or generally supported product.** Target OpenCode 2.3.2 / OpenTUI 0.9.12. Host observations at initial commit: native TSX loading, model/provider display and Herdr coexistence succeeded; compact mode reported NO MATCH. Owner's diagnostic snapshot identified the cause: the nested boxes matched but header chunks were empty; rendered plainText held the exact labels. The owner then observed a successful four-row dense layout with running model information. The owner subsequently observed compact and comfortable spacing on the host. On 2026-12-06, the owner reported satisfactory status-line spacing after the inset adjustment and supplied a Child Pane screenshot showing Idle, the last observed model/provider, and the empty Subagents view. This is visual acceptance of the UX, not full host compatibility evidence. No Herdr dependency, server plugin, auth handling, new provider request, process management, or application patch.
+**Experimental source-only alpha plugin, not a generally supported product.** Target OpenCode 2.3.2 / OpenTUI 0.9.12. Host observations at initial commit: native TSX loading, model/provider display and Herdr coexistence succeeded; compact mode reported NO MATCH. Owner's diagnostic snapshot identified the cause: the nested boxes matched but header chunks were empty; rendered plainText held the exact labels. The owner then observed a successful four-row dense layout with running model information. The owner subsequently observed compact and comfortable spacing on the host. On 2026-12-06, the owner reported satisfactory status-line spacing after the inset adjustment and supplied a Child Pane screenshot showing Idle, the last observed model/provider, and the empty Subagents view. This is visual acceptance of the UX, not full host compatibility evidence. No Herdr dependency, server plugin, auth handling, new provider request, process management, or application patch.
 
 ## Features and compatibility
 
@@ -23,10 +23,10 @@ Row counts include the status-line inset and are estimates at the same terminal 
 
 ## Local installation and validation (Linux, user-controlled)
 
-Until the first release, clone the feature branch into a separate checkout. Use an **isolated** OpenCode 2.3.2 TUI/config/service (do not alter your existing service or global config). No npm install/build is required for the probe: the native Bun TUI loader supports local TSX and shared host runtime imports in the pinned upstream tests. The initial revision loaded successfully on the owner's OpenCode 2.3.2 host.
+Use the master branch for development or a published release tag for a fixed version. Clone into a separate checkout. Use an **isolated** OpenCode 2.3.2 TUI/config/service (do not alter your existing service or global config). No npm install/build is required for the probe: the native Bun TUI loader supports local TSX and shared host runtime imports in the pinned upstream tests. The initial revision loaded successfully on the owner's OpenCode 2.3.2 host.
 
 ```sh
-git clone --branch feature/phase-0-tui-compact-poc https://github.com/yohi/opencode-tui-compact.git
+git clone --branch master https://github.com/yohi/opencode-tui-compact.git
 cd opencode-tui-compact
 npm test
 ```
@@ -76,11 +76,25 @@ Phase 0's primary visual objectives are satisfied by the owner's reported single
 | Host check | Evidence / expected result |
 | --- | --- |
 | Running and Idle labels, model/provider, one-child layout | Owner-observed; status-line inset accepted visually on 2026-12-06 in Idle. |
-| Multiple active/inactive entries, including more than five | Not yet verified on the host; list remains usable and native scrolling works. |
-| Shell / Terminals, selection, keyboard shortcuts | Not yet fully verified on the host; native controls remain usable. |
-| Resize and return to Root / child route | Not yet fully verified on the host; no clipped critical controls or Root modification. |
+| Multiple simultaneous Subagents | PASS (owner report, 2026-12-06). |
+| More than five entries / scrolling | NOT_RUN on host; native scrolling is intended. |
+| Shell / Terminals switching | PASS (owner report, 2026-12-06); exhaustive keyboard/selection behavior not verified. |
+| Root non-interference | PASS (owner report, 2026-12-06). |
+| Pane resize | NOT_RUN on host. |
 | Navigate away/back, disable/unload | Not yet verified on the host; native defaults are restored when the same target survives. Restart in native mode or remove only this plugin entry if needed. |
 
 Run these as one short user-controlled acceptance session on the isolated OpenCode 2.3.2 host. Record PASS, FAIL, or NOT_RUN per item; stop on a crash, input regression or failed restoration and use native mode or remove the plugin. No new feature, broader renderer matching or paid provider calls are needed for this acceptance. If a test is not feasible, record the limitation rather than marking it passed.
 
-The first proposed tag is `v0.1.0-alpha.1`, after CI and the owner's decision on host acceptance. Keep the package private; no npm publication is implied. Do not merge, tag or publish solely because the visual PoC succeeded. The repository's MIT license remains unchanged.
+The initial alpha version is `0.1.0-alpha.1`; a version in package.json is not evidence of a published tag. CI must succeed and the owner must approve the initial release. For a fixed checkout after publication, use `git clone --branch v0.1.0-alpha.1 https://github.com/yohi/opencode-tui-compact.git`. Keep the package private; no npm publication is implied. The repository's MIT license remains unchanged.
+
+## Release management
+
+Continuous releases use the pinned [shared Release Please](https://github.com/yohi/.github/blob/39964bc76b175b1376d1daa9726ccf5a72530923/.github/workflows/common-release-please.yml) and [version guard](https://github.com/yohi/.github/blob/39964bc76b175b1376d1daa9726ccf5a72530923/.github/workflows/common-release-version-guard.yml) workflows in label-driven mode. The shared guard requires a comparison tag. The caller therefore remains inactive until the initial alpha tag and its published prerelease exist on master. No npm publication or release asset job is configured.
+
+### One-time bootstrap
+
+After the bootstrap PR is merged and CI passes for its exact master commit, the owner creates the initial GitHub prerelease `v0.1.0-alpha.1` targeting that commit. Before creating it, verify that no tags or releases already exist, that package.json and the root release manifest both contain `0.1.0-alpha.1`, and that the target is the reviewed master HEAD. Use the changelog for release notes. Do not overwrite an existing tag or release. Do not use the shared version guard to bypass the first-tag requirement. The first tag and release are a manual, owner-authorized operation; a later default-branch push activates normal release automation.
+
+### Subsequent releases
+
+Use a same-repository Release Please PR. Choose the desired release channel (for example `release: alpha`) and, when starting a new series, a bump label or `release: version=X.Y.Z`. The shared guard must pass after the label-driven candidate is updated. Never merge an unlabeled or mismatched release PR. Review and merge the Release Please PR to create a GitHub Release; do not publish packages. Keep the required release checks and GitHub Actions PR-creation permissions under owner control. If GitHub suppresses PR events generated by its token, check the actual PR CI and trigger an authorized fresh event before merging; a missing check is not a pass.

@@ -1,0 +1,57 @@
+name: Release
+on:
+  push:
+    branches: [master]
+  pull_request_target:
+    branches: [master]
+    types: [labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap-ready:
+    # Only trusted default-branch code; never check out a PR head here.
+    if: >-
+      ${{ github.event_name == 'push' ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+           startsWith(github.event.pull_request.head.ref, 'release-please--') &&
+           startsWith(github.event.label.name, 'release: ')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: refs/heads/master
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require published initial alpha
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v0.1.0-alpha.1
+          if [[ -z "$(git tag --list "$tag")" ]]; then
+            echo "Initial alpha not bootstrapped; shared release remains inactive."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git merge-base --is-ancestor "refs/tags/$tag" HEAD
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease \
+            --jq '.isDraft == false and .isPrerelease == true' | grep -qx true
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: bootstrap-ready
+    if: ${{ needs.bootstrap-ready.outputs.ready == 'true' }}
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+    uses: yohi/.github/.github/workflows/common-release-please.yml@39964bc76b175b1376d1daa9726ccf5a72530923
+    with:
+      label_driven: true
