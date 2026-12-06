@@ -3,12 +3,13 @@
   "version": "0.1.0-alpha.2",
   "private": true,
   "type": "module",
-  "description": "Experimental OpenCode 2.3.2 child-session TUI compactness probe",
+  "description": "Compact child-session status and Composer for OpenCode TUI",
   "exports": {
     "./tui": "./tui.tsx"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "typecheck": "bash scripts/typecheck.sh"
   },
   "engines": {
     "node": ">=20"

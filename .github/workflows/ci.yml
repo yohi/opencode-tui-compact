@@ -26,3 +26,18 @@ jobs:
         run: node --check poc.mjs && node --check test/poc.test.mjs
       - name: Run dependency-free unit tests
         run: npm test
+
+  typecheck:
+    name: TSX host API typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Check TSX against published host types
+        run: npm run typecheck
