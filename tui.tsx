@@ -111,7 +111,14 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
   });
 
   return (
-    <box ref={(node: BoxRenderable) => { anchor = node; }} flexShrink={0} minWidth={0}>
+    <box
+      ref={(node: BoxRenderable) => { anchor = node; }}
+      flexShrink={0}
+      minWidth={0}
+      paddingLeft={2}
+      paddingRight={2}
+      paddingBottom={mode === "dense" ? 0 : 1}
+    >
       <text fg={ctx.theme.text.muted} wrapMode="none">{label()}{showProbeState(ctx.options) ? ` · compact: ${state()}` : ""}</text>
     </box>
   );

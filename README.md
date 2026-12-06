@@ -1,6 +1,6 @@
 # OpenCode TUI Compact — Phase 0
 
-**Experimental source-only PoC, not a release.** Target OpenCode 2.3.2 / OpenTUI 0.9.12. Host observations at initial commit: native TSX loading, model/provider display and Herdr coexistence succeeded; compact mode reported NO MATCH. Owner's diagnostic snapshot identified the cause: the nested boxes matched but header chunks were empty; rendered plainText held the exact labels. The owner then observed a successful four-row dense layout with running model information. The new spacing presets below are not yet host-verified. No Herdr dependency, server plugin, auth handling, new provider request, process management, or application patch.
+**Experimental source-only PoC, not a release.** Target OpenCode 2.3.2 / OpenTUI 0.9.12. Host observations at initial commit: native TSX loading, model/provider display and Herdr coexistence succeeded; compact mode reported NO MATCH. Owner's diagnostic snapshot identified the cause: the nested boxes matched but header chunks were empty; rendered plainText held the exact labels. The owner then observed a successful four-row dense layout with running model information. The owner subsequently observed compact and comfortable spacing on the host. The status-line inset adjustment below has not yet been host-verified. No Herdr dependency, server plugin, auth handling, new provider request, process management, or application patch.
 
 ## What it probes
 
@@ -10,14 +10,16 @@
 
 ## Display presets
 
+The plugin-owned model/status line has two columns of padding on each side, aligned with the native Composer's inner content, and one blank row below it (except dense mode). This separates the status text from the Composer frame without changing native horizontal padding or the selection bar. The original marker remains the direct sibling used by the matcher.
+
 | mode | top/bottom padding | stack gap | Subagents list | total rows (one entry, incl. model) |
 | --- | --- | --- | --- | --- |
 | dense | 0/0 | 0 | 1–5 | 4 |
-| compact (default) | 0/0 | 1 | 1–5 | 6 |
-| comfortable | 1/1 | 1 | 1–5 | 8 |
-| native | unchanged | unchanged | unchanged | 12 |
+| compact (default) | 0/0 | 1 | 1–5 | 7 |
+| comfortable | 1/1 | 1 | 1–5 | 9 |
+| native | unchanged | unchanged | unchanged | 13 |
 
-Row counts are estimates except the previously observed dense and native cases at the same terminal size. `mode` overrides the old Boolean `compact` option; `compact:true` now selects compact, `compact:false` selects native. Missing both defaults to compact; invalid explicit values fall back to native. `debug:true` enables probe state text without creating a diagnostic file. `diagnostics:true` enables a read-only diagnostic snapshot and suppresses renderer changes.
+Row counts include the status-line inset and are estimates at the same terminal size. Before the inset adjustment, the owner observed 4-row dense, 6-row compact and 8-row comfortable layouts. `mode` overrides the old Boolean `compact` option; `compact:true` now selects compact, `compact:false` selects native. Missing both defaults to compact; invalid explicit values fall back to native. `debug:true` enables probe state text without creating a diagnostic file. `diagnostics:true` enables a read-only diagnostic snapshot and suppresses renderer changes.
 
 ## Local probe (Linux, user-controlled)
 
@@ -69,4 +71,4 @@ Remove only this plugin entry (or set mode to native for model-only) and restart
 
 ## Stop condition
 
-Phase 0 spacing refinement: dense mode and the matcher are host-observed; the new compact/comfortable presets and full interaction/restoration are not yet host-verified. Visual reduction, restore, and input behavior must be measured before considering MVP. No publication, merge, CI setup, or Phase 1 is authorized by this PoC.
+Phase 0 status-line inset refinement: the matcher and spacing presets have been visually observed in single-subagent use; the new status-line inset and full interaction/restoration are not yet host-verified. Visual reduction, restore, and input behavior must be measured before considering MVP. No publication, merge, CI setup, or Phase 1 is authorized by this PoC.
