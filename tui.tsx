@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Plugin } from "@opencode/plugin/tui";
 import { BoxRenderable, TextRenderable, ScrollBoxRenderable } from "@opentui/core";
 import { createMemo, createSignal, onMount, onCleanup, Show } from "solid-js";
-import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics, statusLayout, observeRenderRows } from "./poc.mjs";
+import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics, statusLayout, observeRenderRows, planComposer, sameComposerPlan } from "./poc.mjs";
 
 type Context = Plugin.Context;
 const isBox = (node: unknown) => node instanceof BoxRenderable;
@@ -49,16 +49,16 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
   });
 
   let anchor: BoxRenderable | undefined;
-  let target: ReturnType<typeof findComposer>;
+  let applied: ReturnType<typeof planComposer> | undefined;
   let disabled = false;
   const warn = () => ctx.ui.toast.show({
     title: "TUI compact PoC", message: "Composer restoration failed; restart this TUI.",
     variant: "warning",
   });
   function restore() {
-    if (!target) return true;
-    const old = target;
-    target = undefined;
+    if (!applied) return true;
+    const old = applied.target;
+    applied = undefined;
     const ok = restoreComposer(old);
     if (!ok) warn();
     return ok;
@@ -70,7 +70,7 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
       const session = ctx.data.session.get(props.sessionID);
       const active = route.type === "session" && route.sessionID === props.sessionID && !!session?.parentID;
       const next = active ? findComposer(anchor, isBox, isText, isScroll) : undefined;
-      if (target && !sameComposer(target, next)) {
+      if (applied && !sameComposer(applied.target, next)) {
         if (!restore()) {
           disabled = true;
           setState("restore failed");
@@ -81,19 +81,23 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
         setState("no match");
         return;
       }
-      if (target && target.listHeight === next.listHeight) return;
-      const result = shrinkComposer(next, mode);
+      // Reuse the existing bounded 250ms tick. No additional resize listener
+      // or native scrolling/selection changes are necessary.
+      const plan = planComposer(next, mode, ctx.options,
+        ctx.options.adaptiveComposer === true ? ctx.renderer.height : undefined);
+      if (sameComposerPlan(applied, plan)) return;
+      const result = shrinkComposer(plan.target, plan.mode);
       if (!result.ok) {
         // shrinkComposer has already attempted to restore this target.
-        target = undefined;
+        applied = undefined;
         disabled = true;
         setState(result.restored ? "failed; restored" : "restore failed");
         if (!result.restored) warn();
         else ctx.ui.toast.show({title:"TUI compact",message:"Layout change failed; native layout restored.",variant:"warning"});
         return;
       }
-      target = next;
-      setState(next.list ? `list ${next.listHeight}/5` : "padding set");
+      applied = plan;
+      setState(plan.target.list ? `list ${plan.target.listHeight}/5` : "padding set");
     } catch {
       const ok = restore();
       disabled = true;

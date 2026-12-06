@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EventEmitter } from "node:events";
-import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, compactListHeight, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics, statusLayout, observeRenderRows } from "../poc.mjs";
+import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, compactListHeight, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics, statusLayout, observeRenderRows, planComposer, sameComposerPlan } from "../poc.mjs";
 
 function makeFixture(labels = ["Subagents","Shell","Terminals","esc"]) {
   const box = (...children) => ({kind:"box",visible:true,getChildren:()=>children,paddingTop:1,paddingBottom:1,gap:1});
@@ -457,4 +457,117 @@ test("resize listener lifetimes are independent and initial read failure is clea
   assert.equal(renderer.listenerCount("resize"),1);
   removeB();
   assert.equal(renderer.listenerCount("resize"),0);
+});
+
+const adaptiveComposerOptions = {adaptiveComposer:true};
+
+test("adaptive composer is independently opt-in and preserves existing settings", ()=>{
+  const f=liveFixture(8);
+  const t=match(f);
+  for(const options of [{},{adaptive:true},{adaptiveComposer:false},{adaptiveComposer:"true"},{adaptiveComposer:1}]) {
+    for(const mode of ["dense","compact","comfortable"]) {
+      assert.deepEqual(planComposer(t,mode,options,8),{target:t,mode});
+    }
+  }
+});
+test("adaptive composer caps matched list to 1, 3 or 5 rows without removing entries", ()=>{
+  for(const [rows,cap] of [[1,1],[12,1],[13,3],[20,3],[21,5],[40,5]]) {
+    const f=liveFixture(8);
+    const t=match(f);
+    const plan=planComposer(t,"comfortable",adaptiveComposerOptions,rows);
+    assert.equal(plan.target.listHeight,cap);
+    assert.equal(plan.mode,rows<=12?"dense":"comfortable");
+    assert.equal(shrinkComposer(plan.target,plan.mode).ok,true);
+    assert.equal(f.list.maxHeight,cap);
+    assert.equal(f.rows.length,8);
+    assert.equal(f.inner.paddingTop,rows<=12?0:1);
+    assert.equal(f.inner.paddingBottom,rows<=12?0:1);
+    assert.equal(f.stack.gap,rows<=12?0:1);
+    assert.equal(t.listHeight,5);
+  }
+});
+test("adaptive never expands a list beyond its actual visible row count", ()=>{
+  for(const count of [0,1,2,4,8]) {
+    const f=liveFixture(count);
+    for(const [rows,cap] of [[10,1],[16,3],[30,5]]) {
+      const p=planComposer(match(f),"compact",adaptiveComposerOptions,rows);
+      assert.equal(p.target.listHeight,Math.max(1,Math.min(count,cap)));
+    }
+  }
+});
+test("adaptive composer ignores invalid heights, native mode and diagnostics", ()=>{
+  const f=liveFixture(8), t=match(f);
+  for(const rows of [undefined,null,0,-1,NaN,Infinity,12.5,"12"]) {
+    assert.deepEqual(planComposer(t,"comfortable",adaptiveComposerOptions,rows),{target:t,mode:"comfortable"});
+  }
+  for(const mode of ["native","invalid","constructor"]) {
+    assert.deepEqual(planComposer(t,mode,adaptiveComposerOptions,8),{target:t,mode});
+  }
+  assert.deepEqual(planComposer(t,"comfortable",{adaptiveComposer:true,diagnostics:true},8),{target:t,mode:"comfortable"});
+});
+test("adaptive composer leaves Shell, Terminals and ambiguous list matching at baseline", ()=>{
+  for(const tab of [2,3]) {
+    const f=liveFixture(8);
+    const before=planComposer(match(f),"comfortable",adaptiveComposerOptions,8);
+    shrinkComposer(before.target,before.mode);
+    const other=f.box();other.kind="scroll";other.maxHeight=5;
+    f.children[1]={visible:false};
+    f.children[tab]=other;
+    const t=match(f);
+    const next=planComposer(t,"comfortable",adaptiveComposerOptions,8);
+    assert.equal(t.list,undefined);
+    assert.deepEqual(next,{target:t,mode:"comfortable"});
+    assert.equal(sameComposerPlan(before,next),false);
+    assert.equal(restoreComposer(before.target),true);
+    assert.equal(f.list.maxHeight,5);
+    shrinkComposer(next.target,next.mode);
+    assert.equal(other.maxHeight,5);
+    assert.equal(f.inner.paddingTop,1);
+  }
+  const f=liveFixture(8);f.children[2].visible=true;
+  const t=match(f);
+  assert.equal(t.list,undefined);
+  assert.deepEqual(planComposer(t,"comfortable",adaptiveComposerOptions,8),{target:t,mode:"comfortable"});
+});
+test("same plan detects effective spacing changes even when one list row remains", ()=>{
+  const f=liveFixture(1);
+  const plans=[40,12,13,21].map(rows=>planComposer(match(f),"comfortable",adaptiveComposerOptions,rows));
+  assert.equal(sameComposerPlan(undefined,plans[0]),false);
+  assert.equal(sameComposerPlan(plans[0],plans[1]),false);
+  assert.equal(sameComposerPlan(plans[1],plans[2]),false);
+  assert.equal(sameComposerPlan(plans[2],plans[3]),true);
+  assert.equal(sameComposerPlan(plans[0],planComposer(match(liveFixture(1)),"comfortable",adaptiveComposerOptions,40)),false);
+});
+test("resize and row changes update same list and restore configured preset on expansion", ()=>{
+  const f=liveFixture(8);
+  let prior;
+  for(const [rows,cap,mode] of [[40,5,"comfortable"],[16,3,"comfortable"],[12,1,"dense"],[40,5,"comfortable"]]) {
+    const p=planComposer(match(f),"comfortable",adaptiveComposerOptions,rows);
+    assert.equal(sameComposerPlan(prior,p),false);
+    assert.equal(shrinkComposer(p.target,p.mode).ok,true);
+    assert.equal(f.list.maxHeight,cap);
+    assert.equal(p.mode,mode);
+    prior=p;
+  }
+  assert.equal(sameComposerPlan(prior,planComposer(match(f),"comfortable",adaptiveComposerOptions,40)),true);
+  f.rows.splice(2);
+  const next=planComposer(match(f),"comfortable",adaptiveComposerOptions,40);
+  assert.equal(sameComposerPlan(prior,next),false);
+  shrinkComposer(next.target,next.mode);
+  assert.equal(f.list.maxHeight,2);
+  assert.equal(restoreComposer(next.target),true);
+  assert.equal(f.list.maxHeight,5);
+  assert.equal(f.stack.gap,1);
+  assert.equal(f.inner.paddingTop,1);
+});
+test("adaptive setter failure restores pinned native defaults", ()=>{
+  const f=liveFixture(8);
+  let height=5;
+  Object.defineProperty(f.list,"maxHeight",{get:()=>height,set(value){height=value;if(value===1)throw Error("fixture");}});
+  const p=planComposer(match(f),"comfortable",adaptiveComposerOptions,8);
+  assert.deepEqual(shrinkComposer(p.target,p.mode),{ok:false,restored:true});
+  assert.equal(height,5);
+  assert.equal(f.inner.paddingTop,1);
+  assert.equal(f.inner.paddingBottom,1);
+  assert.equal(f.stack.gap,1);
 });
