@@ -47,7 +47,7 @@ Adaptive Composer requires an exact matched active Subagents list and a compacti
 ## Metrics semantics
 
 - **Run / Last run:** host busy timestamp to current time while running, or busy to idle when complete; missing, future, inconsistent timestamps yield Run —. Not pane age or session age.
-- **Ctx last:** last valid recorded assistant-step usage selected after completed compaction and before revert. Uses input + output + reasoning + cache read + cache write; percentage uses exact observed provider/model catalog limit, otherwise token count. The latest assistant model without recorded usage may use the preceding same-model record; a different provider/model never inherits it. Invalid usage, missing revert boundary or reverted latest assistant attribution is suppressed. Not cumulative and not live.
+- **Ctx last:** most recent assistant step with recorded token fields selected after completed compaction and before revert; invalid usage on that step is suppressed rather than replaced by older usage. Uses input + output + reasoning + cache read + cache write; percentage uses exact observed provider/model catalog limit, otherwise token count. The latest assistant model without recorded usage may use the preceding same-model record; a different provider/model never inherits it. Invalid usage, missing revert boundary or reverted latest assistant attribution is suppressed. Not cumulative and not live.
 - **Var:** explicit variant on latest observed assistant model ref, not prompt-selected variant or inferred reasoning. Missing/reverted attribution shows —.
 
 ## Colors

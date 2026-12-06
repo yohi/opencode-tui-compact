@@ -12,14 +12,14 @@
 
 The historical helper filename and plugin ID `yohi.opencode-tui-compact.poc` remain unchanged to avoid unnecessary compatibility changes. User-facing descriptions no longer call the project a probe. Alpha status remains explicit.
 
-Use Node.js 22 in CI (package engine >=20) and npm on Linux. Run:
+Use Node.js 22 for the dependency-free CI unit tests (package engine >=20). Use Node.js 26.4 or newer within the 26 series and npm on Linux for the isolated typecheck, matching OpenTUI 0.9.12’s declared Node engine. Run:
 
 ```sh
 npm test
 npm run typecheck
 ```
 
-Typecheck needs registry access. It copies the current TSX and JS helper into a temporary directory, installs exact direct versions of published OpenCode plugin/client/theme 2.3.2, OpenTUI core/solid 0.9.12 and supporting compiler/runtime types, disables dependency lifecycle scripts and runs strict no-emit TypeScript. OpenTUI/Solid overrides keep one intended version family in the check. The temporary directory is removed on exit. Transitive dependencies are not lock-pinned; the check is not a byte-reproducible dependency snapshot. The actual package registry and CI results are authoritative for whether these versions resolve. No replacement ambient host declarations or `any` shim are used. External declaration internals are skipped (`skipLibCheck`); application TSX is checked. JS helpers are imported with inferred types but not independently typechecked (`checkJs: false`); the Node tests cover their behavior. This is a published-type API check, not proof of equivalence to a locally bundled runtime or validation of the internal renderer tree.
+Typecheck needs registry access. It copies the current TSX and JS helper into a temporary directory, installs exact direct versions of published OpenCode plugin/client/theme 2.3.2, OpenTUI core/solid 0.9.12 and supporting compiler/runtime types, disables dependency lifecycle scripts and runs strict no-emit TypeScript. OpenTUI/Solid overrides keep one intended version family in the check. The temporary directory is removed on exit. Transitive dependencies are not lock-pinned; the check is not a byte-reproducible dependency snapshot. The compiler package is pinned to npm:@typescript/typescript6@6.0.2 (the installed executable reported 6.0.3 in the initial CI run). The actual package registry and CI results are authoritative for resolution and compiler identity. No replacement ambient host declarations or `any` shim are used. External declaration internals are skipped (`skipLibCheck`); application TSX is checked. JS helpers are imported with inferred types but not independently typechecked (`checkJs: false`); the Node tests cover their behavior. This is a published-type API check, not proof of equivalence to a locally bundled runtime or validation of the internal renderer tree.
 
 CI runs both jobs independently with read-only contents permissions. A skipped or failed typecheck is not a pass. The version-pinned host runtime still requires the [acceptance checks](compatibility.md). Do not install these development dependencies into a live source plugin checkout.
 

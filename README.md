@@ -22,8 +22,9 @@ Use an isolated OpenCode 2.3.2 configuration/TUI first. Choose a **published tag
 git clone https://github.com/yohi/opencode-tui-compact.git
 cd opencode-tui-compact
 git tag --list
-# Replace <published-tag> with the chosen tag, e.g. v0.1.0-alpha.2.
-git switch --detach <published-tag>
+# Example: choose a published tag from the list.
+tag=v0.1.0-alpha.2
+git switch --detach "$tag"
 pwd
 ```
 
@@ -85,8 +86,9 @@ Record the currently loaded commit/tag and stop the affected TUI before changing
 git status --short
 git rev-parse HEAD
 git fetch --tags origin
-# If the checkout is clean, select the desired published tag.
-git switch --detach <published-tag>
+# If the checkout is clean, set tag to the desired published version.
+tag=v0.1.0-alpha.2
+git switch --detach "$tag"
 ```
 
 Read that tag's README and release notes, retain compatible options, and relaunch the TUI. To roll back, switch back to the previously recorded commit/tag with a clean checkout. For immediate layout fallback, set `mode: "native"` (model/status still present) or remove only this plugin entry and restart the TUI. Removing the entry disables all plugin features. No service restart, credential changes or global configuration reset are required by this plugin.
