@@ -2,26 +2,82 @@ function cleanText(value) {
   return typeof value === "string" ? value.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, " ").trim().slice(0, 160) : "";
 }
 
-export function modelLabel(messages, models, status, agent) {
+const metricKeys = Object.freeze(["elapsed", "context", "variant"]);
+
+/** Invalid/unknown options preserve the existing display; diagnostics ignores styling. */
+export function displayOptions(options = {}) {
+  const value = options.diagnostics !== true && options.display &&
+    typeof options.display === "object" && !Array.isArray(options.display) ? options.display : {};
+  const enabled = key => !(Object.hasOwn(value, key) && value[key] === false);
+  const order = Object.hasOwn(value, "metricOrder") ? value.metricOrder : undefined;
+  const validOrder = Array.isArray(order) && order.length === metricKeys.length &&
+    new Set(order).size === metricKeys.length && metricKeys.every(key => order.includes(key));
+  return {
+    agent: enabled("agent"), provider: enabled("provider"),
+    elapsed: enabled("elapsed"), context: enabled("context"), variant: enabled("variant"),
+    model: Object.hasOwn(value, "model") && value.model === "id" ? "id" : "name",
+    metricOrder: validOrder ? [...order] : [...metricKeys],
+    colors: options.diagnostics !== true && options.statusColors === true,
+  };
+}
+
+export function statusTone(status, colors) {
+  if (colors !== true) return "muted";
+  return status === "running" ? "success" : status === "idle" ? "muted" : "info";
+}
+
+export function contextTone(metrics, colors) {
+  const p = metrics?.percent;
+  if (colors !== true || !Number.isSafeInteger(metrics?.tokens) || metrics.tokens <= 0 ||
+      typeof p !== "number" || !Number.isFinite(p) || p < 0) return "muted";
+  return p >= 95 ? "error" : p >= 80 ? "warning" : "success";
+}
+
+/** Theme colors are read at render time; never substitute a hard-coded palette. */
+export function toneColor(theme, tone) {
+  const text = theme.text;
+  switch (tone) {
+    case "success": return text.feedback?.success?.base ?? text.muted;
+    case "warning": return text.feedback?.warning?.base ?? text.muted;
+    case "error": return text.feedback?.error?.base ?? text.muted;
+    case "info": return text.feedback?.info?.base ?? text.muted;
+    default: return text.muted;
+  }
+}
+
+export function modelStatusParts(messages, models, status, agent, options = {}) {
+  const display = displayOptions(options);
   const msg = messages.findLast(item => item.type === "assistant");
   const provider = cleanText(msg?.model?.providerID);
   const id = cleanText(msg?.model?.id);
   const state = status === "running" ? "Running" : status === "idle" ? "Idle" : "Unknown";
   const rawAgent = cleanText(msg?.agent) || cleanText(agent);
   const agentName = rawAgent ? rawAgent[0].toUpperCase() + rawAgent.slice(1) : "";
-  const prefix = [state, agentName].filter(Boolean).join(" · ");
-  if (!provider || !id) return `${prefix} · Model: pending`;
-  const model = models?.find(item => item.providerID === msg.model.providerID && item.id === msg.model.id);
-  const name = cleanText(model?.name);
-  const label = name ? `${name} (${provider})` : `${provider}/${id}`;
-  // A running session may be executing tools between assistant messages.
-  // This is the latest observed model, not a prediction of the next call.
-  return `${prefix} · ${status === "idle" ? "Last: " : ""}${label}`;
+  const parts = [state, display.agent ? agentName : ""].filter(Boolean);
+  if (!provider || !id) {
+    parts.push("Model: pending");
+  } else {
+    const model = models?.find(item => item.providerID === msg.model.providerID && item.id === msg.model.id);
+    const name = display.model === "name" ? cleanText(model?.name) : "";
+    const label = display.provider
+      ? (name ? `${name} (${provider})` : `${provider}/${id}`)
+      : (name || id);
+    // Latest observed assistant model, never a prediction of the next call.
+    parts.push(`${status === "idle" ? "Last: " : ""}${label}`);
+  }
+  return {state, tone: statusTone(status, display.colors), detail: parts.slice(1).map(part => ` · ${part}`).join("")};
 }
 
-/** Metrics are opt-in and never change diagnostic mode's original marker layout. */
+export function modelLabel(messages, models, status, agent, options = {}) {
+  const p = modelStatusParts(messages, models, status, agent, options);
+  return p.state + p.detail;
+}
+
+/** Metrics are opt-in, and a fully disabled metric selection consumes no row. */
 export function showSessionMetrics(options = {}) {
-  return options.metrics === true && options.diagnostics !== true;
+  if (options.metrics !== true || options.diagnostics === true) return false;
+  const d = displayOptions(options);
+  return metricKeys.some(key => d[key]);
 }
 
 /**
@@ -115,12 +171,21 @@ export function observedModelMetrics(messages, models, boundary) {
   return {variant, tokens, percent};
 }
 
-export function formatSessionMetrics(execution, metrics = {}) {
-  // Put the variant last so narrow panes prioritize execution and context.
+export function sessionMetricParts(execution, metrics = {}, options = {}) {
+  const d = displayOptions(options);
   const context = metrics.tokens === undefined ? "Ctx last —" :
     metrics.percent === undefined ? `Ctx last ${metrics.tokens.toLocaleString("en-US")}t` :
       `Ctx last ${metrics.percent}%`;
-  return [execution ?? "Run —", context, `Var ${metrics.variant ?? "—"}`].join(" · ");
+  const fields = {
+    elapsed: {text: execution ?? "Run —", tone: "muted"},
+    context: {text: context, tone: contextTone(metrics, d.colors)},
+    variant: {text: `Var ${metrics.variant ?? "—"}`, tone: "muted"},
+  };
+  return d.metricOrder.filter(key => d[key]).map(key => fields[key]);
+}
+
+export function formatSessionMetrics(execution, metrics = {}, options = {}) {
+  return sessionMetricParts(execution, metrics, options).map(part => part.text).join(" · ");
 }
 
 function headerLabels(node, isBox, isText, depth = 0) {
