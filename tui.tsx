@@ -1,0 +1,107 @@
+import { Plugin } from "@opencode/plugin/tui";
+import { BoxRenderable, TextRenderable } from "@opentui/core";
+import { createMemo, createSignal, onMount, onCleanup, Show } from "solid-js";
+import { modelLabel, findComposer, shrinkComposer, restoreComposer } from "./poc.mjs";
+
+type Context = Plugin.Context;
+const isBox = (node: unknown) => node instanceof BoxRenderable;
+const isText = (node: unknown) => node instanceof TextRenderable;
+
+function ChildProbe(props: { context: Context; sessionID: string }) {
+  const ctx = props.context;
+  const [state, setState] = createSignal("off");
+  const label = createMemo(() => {
+    const session = ctx.data.session.get(props.sessionID);
+    return modelLabel(
+      ctx.data.session.message.list(props.sessionID),
+      ctx.data.location.model.list(session?.location ?? ctx.location),
+      ctx.data.session.status(props.sessionID),
+    );
+  });
+
+  let anchor: BoxRenderable | undefined;
+  let target: ReturnType<typeof findComposer>;
+  let disabled = false;
+  const warn = () => ctx.ui.toast.show({
+    title: "TUI compact PoC", message: "Composer restoration failed; restart this TUI.",
+    variant: "warning",
+  });
+  function restore() {
+    if (!target) return true;
+    const old = target;
+    target = undefined;
+    const ok = restoreComposer(old);
+    if (!ok) warn();
+    return ok;
+  }
+  function tick() {
+    if (disabled) return;
+    try {
+      const route = ctx.ui.router.current();
+      const session = ctx.data.session.get(props.sessionID);
+      const active = route.type === "session" && route.sessionID === props.sessionID && !!session?.parentID;
+      const next = active ? findComposer(anchor, isBox, isText) : undefined;
+      if (target && (!next || next.outer !== target.outer || next.inner !== target.inner || next.stack !== target.stack)) {
+        if (!restore()) {
+          disabled = true;
+          setState("restore failed");
+          return;
+        }
+      }
+      if (!next) {
+        setState("no match");
+        return;
+      }
+      if (target) return;
+      const result = shrinkComposer(next);
+      if (!result.ok) {
+        disabled = true;
+        setState(result.restored ? "failed; restored" : "restore failed");
+        if (!result.restored) warn();
+        return;
+      }
+      target = next;
+      setState("padding set");
+    } catch {
+      const ok = restore();
+      disabled = true;
+      setState(ok ? "error; stopped" : "restore failed");
+    }
+  }
+  onMount(() => {
+    if (ctx.options.compact !== true) return;
+    setState("probing");
+    // Renderer tree may not yet exist at Solid mount; bounded scan of one sibling.
+    const timer = setInterval(tick, 250);
+    onCleanup(() => {
+      clearInterval(timer);
+      restore();
+    });
+  });
+
+  return (
+    <box ref={(node: BoxRenderable) => { anchor = node; }} flexShrink={0} minWidth={0}>
+      <text fg={ctx.theme.text.muted} wrapMode="none">{label()} · compact: {state()}</text>
+    </box>
+  );
+}
+
+export default Plugin.define({
+  id: "yohi.opencode-tui-compact.poc",
+  setup(context) {
+    // Never operate on unverified host versions. No app/server config writes.
+    if (context.app.version !== "2.3.2") return;
+    return context.ui.slot({
+      append: "session.composer.top",
+      render: (props) => (
+        <Show when={(() => {
+          const route = context.ui.router.current();
+          return route.type === "session" && route.sessionID === props.sessionID &&
+            !!context.data.session.get(props.sessionID)?.parentID;
+        })()} keyed>
+          {() => <ChildProbe context={context} sessionID={props.sessionID} />}
+        </Show>
+      ),
+    });
+  },
+});
