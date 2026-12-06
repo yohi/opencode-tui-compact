@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.0-alpha.2](https://github.com/yohi/opencode-tui-compact/compare/v0.1.0-alpha.1...v0.1.0-alpha.2) (2026-12-06)
+
+
+### Features
+
+* show opt-in child execution and observed model metrics ([1160e29](https://github.com/yohi/opencode-tui-compact/commit/1160e297033d1f68d24445f57f008c62bb75917e))
+* show opt-in child execution and observed model metrics ([bb3b5cd](https://github.com/yohi/opencode-tui-compact/commit/bb3b5cda9aadf469b6e33063098f7f904155ead9))
+
 ## 0.1.0-alpha.1 (initial alpha)
 
 ### Features
