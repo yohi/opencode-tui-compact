@@ -19,6 +19,81 @@ export function modelLabel(messages, models, status, agent) {
   return `${prefix} · ${status === "idle" ? "Last: " : ""}${label}`;
 }
 
+/** Metrics are opt-in and never change diagnostic mode's original marker layout. */
+export function showSessionMetrics(options = {}) {
+  return options.metrics === true && options.diagnostics !== true;
+}
+
+const validTimestamp = value => Number.isSafeInteger(value) && value > 0;
+
+function formatDuration(ms) {
+  const seconds = Math.floor(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const rest = seconds % 60;
+  if (hours) return `${hours}h ${minutes}m`;
+  if (minutes) return `${minutes}m ${rest}s`;
+  return `${rest}s`;
+}
+
+/** Host execution timestamps, not pane mount time or cumulative session age. */
+export function executionLabel(time, status, now) {
+  const busy = time?.busy;
+  const idle = time?.idle;
+  if (!validTimestamp(busy) || !validTimestamp(now) || busy > now) return undefined;
+  if (idle !== undefined && (!validTimestamp(idle) || idle > now)) return undefined;
+  if (status === "running") {
+    // Status may arrive before the new busy timestamp is synced.
+    if (idle !== undefined && idle >= busy) return undefined;
+    return `Run ${formatDuration(now - busy)}`;
+  }
+  if (status === "idle" && idle !== undefined && idle >= busy) {
+    return `Last run ${formatDuration(idle - busy)}`;
+  }
+  return undefined;
+}
+
+/**
+ * Pinned OpenCode 2.3.2 context calculation: last assistant with reported usage
+ * after completed compaction and before revert. Do not attribute a previous
+ * model's usage to the latest observed assistant model. No cumulative totals.
+ */
+export function observedModelMetrics(messages, models, boundary) {
+  if (!Array.isArray(messages)) return {};
+  const end = boundary === undefined ? messages.length :
+    messages.findIndex(item => item.id === boundary);
+  if (end < 0) return {};
+  const latestIndex = messages.findLastIndex(item => item.type === "assistant");
+  if (latestIndex < 0 || latestIndex >= end) return {};
+  const latest = messages[latestIndex];
+  const provider = latest.model?.providerID;
+  const id = latest.model?.id;
+  if (!cleanText(provider) || !cleanText(id)) return {};
+  const variant = cleanText(latest.model.variant).slice(0, 32) || undefined;
+  const compaction = messages.findLastIndex((item, i) =>
+    i < end && item.type === "compaction" && item.status === "completed");
+  const last = messages.findLast((item, i) =>
+    i > compaction && i < end && item.type === "assistant" && item.tokens !== undefined);
+  if (!last || last.model?.providerID !== provider || last.model?.id !== id) return {variant};
+  const u = last.tokens;
+  const values = [u?.input, u?.output, u?.reasoning, u?.cache?.read, u?.cache?.write];
+  if (!values.every(n => typeof n === "number" && Number.isFinite(n) && n >= 0)) return {variant};
+  const tokens = values.reduce((sum, n) => sum + n, 0);
+  if (!Number.isSafeInteger(tokens) || tokens <= 0) return {variant};
+  const limit = models?.find(m => m.providerID === provider && m.id === id)?.limit?.context;
+  const percent = Number.isSafeInteger(limit) && limit > 0
+    ? Math.round((tokens / limit) * 100) : undefined;
+  return {variant, tokens, percent};
+}
+
+export function formatSessionMetrics(execution, metrics = {}) {
+  // Put the variant last so narrow panes prioritize execution and context.
+  const context = metrics.tokens === undefined ? "Ctx last —" :
+    metrics.percent === undefined ? `Ctx last ${metrics.tokens.toLocaleString("en-US")}t` :
+      `Ctx last ${metrics.percent}%`;
+  return [execution ?? "Run —", context, `Var ${metrics.variant ?? "—"}`].join(" · ");
+}
+
 function headerLabels(node, isBox, isText, depth = 0) {
   if (depth > 3) return [];
   if (isText(node)) return [typeof node.plainText === "string" ? node.plainText.trim() : ""];
