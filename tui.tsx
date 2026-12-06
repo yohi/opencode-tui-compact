@@ -1,0 +1,145 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Plugin } from "@opencode/plugin/tui";
+import { BoxRenderable, TextRenderable, ScrollBoxRenderable } from "@opentui/core";
+import { createMemo, createSignal, onMount, onCleanup, Show } from "solid-js";
+import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, sameComposer, resolveMode, showProbeState } from "./poc.mjs";
+
+type Context = Plugin.Context;
+const isBox = (node: unknown) => node instanceof BoxRenderable;
+const isText = (node: unknown) => node instanceof TextRenderable;
+const isScroll = (node: unknown) => node instanceof ScrollBoxRenderable;
+
+function ChildProbe(props: { context: Context; sessionID: string }) {
+  const ctx = props.context;
+  const mode = resolveMode(ctx.options);
+  const [state, setState] = createSignal("off");
+  const label = createMemo(() => {
+    const session = ctx.data.session.get(props.sessionID);
+    return modelLabel(
+      ctx.data.session.message.list(props.sessionID),
+      ctx.data.location.model.list(session?.location ?? ctx.location),
+      ctx.data.session.status(props.sessionID),
+      session?.agent,
+    );
+  });
+
+  let anchor: BoxRenderable | undefined;
+  let target: ReturnType<typeof findComposer>;
+  let disabled = false;
+  const warn = () => ctx.ui.toast.show({
+    title: "TUI compact PoC", message: "Composer restoration failed; restart this TUI.",
+    variant: "warning",
+  });
+  function restore() {
+    if (!target) return true;
+    const old = target;
+    target = undefined;
+    const ok = restoreComposer(old);
+    if (!ok) warn();
+    return ok;
+  }
+  function tick() {
+    if (disabled) return;
+    try {
+      const route = ctx.ui.router.current();
+      const session = ctx.data.session.get(props.sessionID);
+      const active = route.type === "session" && route.sessionID === props.sessionID && !!session?.parentID;
+      const next = active ? findComposer(anchor, isBox, isText, isScroll) : undefined;
+      if (target && !sameComposer(target, next)) {
+        if (!restore()) {
+          disabled = true;
+          setState("restore failed");
+          return;
+        }
+      }
+      if (!next) {
+        setState("no match");
+        return;
+      }
+      if (target && target.listHeight === next.listHeight) return;
+      const result = shrinkComposer(next, mode);
+      if (!result.ok) {
+        // shrinkComposer has already attempted to restore this target.
+        target = undefined;
+        disabled = true;
+        setState(result.restored ? "failed; restored" : "restore failed");
+        if (!result.restored) warn();
+        else ctx.ui.toast.show({title:"TUI compact",message:"Layout change failed; native layout restored.",variant:"warning"});
+        return;
+      }
+      target = next;
+      setState(next.list ? `list ${next.listHeight}/5` : "padding set");
+    } catch {
+      const ok = restore();
+      disabled = true;
+      setState(ok ? "error; stopped" : "restore failed");
+    }
+  }
+  onMount(() => {
+    // Diagnostics takes precedence over layout mutation.
+    if (ctx.options.diagnostics === true) {
+      setState("diagnostic pending");
+      const timer = setTimeout(() => {
+        try {
+          const route = ctx.ui.router.current();
+          const session = ctx.data.session.get(props.sessionID);
+          if (route.type !== "session" || route.sessionID !== props.sessionID || !session?.parentID) return;
+          const snapshot = diagnoseComposer(anchor, isBox, isText);
+          const directory = mkdtempSync(join(tmpdir(), "opencode-tui-compact-"));
+          const path = join(directory, "composer.json");
+          writeFileSync(path, JSON.stringify(snapshot, null, 2) + "\n", {mode:0o600,flag:"wx"});
+          setState("diagnostic saved");
+          ctx.ui.toast.show({title:"TUI compact diagnostic",message:path,variant:"info"});
+        } catch {
+          setState("diagnostic failed");
+          ctx.ui.toast.show({title:"TUI compact diagnostic",message:"Could not save diagnostic snapshot.",variant:"warning"});
+        }
+      }, 1500);
+      onCleanup(() => clearTimeout(timer));
+      return;
+    }
+    if (mode === "native") return;
+    setState("probing");
+    // Renderer tree may not yet exist at Solid mount; bounded scan of one sibling.
+    const timer = setInterval(tick, 250);
+    onCleanup(() => {
+      clearInterval(timer);
+      restore();
+    });
+  });
+
+  return (
+    <box
+      ref={(node: BoxRenderable) => { anchor = node; }}
+      flexShrink={0}
+      minWidth={0}
+      paddingLeft={2}
+      paddingRight={2}
+      paddingBottom={mode === "dense" ? 0 : 1}
+    >
+      <text fg={ctx.theme.text.muted} wrapMode="none">{label()}{showProbeState(ctx.options) ? ` · compact: ${state()}` : ""}</text>
+    </box>
+  );
+}
+
+export default Plugin.define({
+  id: "yohi.opencode-tui-compact.poc",
+  setup(context) {
+    // Never operate on unverified host versions. No app/server config writes.
+    if (context.app.version !== "2.3.2") return;
+    return context.ui.slot({
+      append: "session.composer.top",
+      render: (props) => (
+        <Show when={(() => {
+          const route = context.ui.router.current();
+          return route.type === "session" && route.sessionID === props.sessionID &&
+            !!context.data.session.get(props.sessionID)?.parentID;
+        })()} keyed>
+          {() => <ChildProbe context={context} sessionID={props.sessionID} />}
+        </Show>
+      ),
+    });
+  },
+});

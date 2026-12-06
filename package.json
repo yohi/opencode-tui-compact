@@ -1,0 +1,17 @@
+{
+  "name": "@yohi/opencode-tui-compact",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Experimental OpenCode 2.3.2 child-session TUI compactness probe",
+  "exports": {
+    "./tui": "./tui.tsx"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

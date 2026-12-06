@@ -1,0 +1,223 @@
+function cleanText(value) {
+  return typeof value === "string" ? value.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, " ").trim().slice(0, 160) : "";
+}
+
+export function modelLabel(messages, models, status, agent) {
+  const msg = messages.findLast(item => item.type === "assistant");
+  const provider = cleanText(msg?.model?.providerID);
+  const id = cleanText(msg?.model?.id);
+  const state = status === "running" ? "Running" : status === "idle" ? "Idle" : "Unknown";
+  const rawAgent = cleanText(msg?.agent) || cleanText(agent);
+  const agentName = rawAgent ? rawAgent[0].toUpperCase() + rawAgent.slice(1) : "";
+  const prefix = [state, agentName].filter(Boolean).join(" · ");
+  if (!provider || !id) return `${prefix} · Model: pending`;
+  const model = models?.find(item => item.providerID === msg.model.providerID && item.id === msg.model.id);
+  const name = cleanText(model?.name);
+  const label = name ? `${name} (${provider})` : `${provider}/${id}`;
+  // A running session may be executing tools between assistant messages.
+  // This is the latest observed model, not a prediction of the next call.
+  return `${prefix} · ${status === "idle" ? "Last: " : ""}${label}`;
+}
+
+function headerLabels(node, isBox, isText, depth = 0) {
+  if (depth > 3) return [];
+  if (isText(node)) return [typeof node.plainText === "string" ? node.plainText.trim() : ""];
+  if (!isBox(node)) return [];
+  return node.getChildren().flatMap(child => headerLabels(child, isBox, isText, depth + 1));
+}
+
+function inspectComposer(anchor, isBox, isText, isScroll = () => false) {
+  const parent = anchor?.parent;
+  if (!anchor) return {stage:"anchor-missing"};
+  if (!parent || typeof parent.getChildren !== "function") return {stage:"parent-missing"};
+  const siblings = parent.getChildren();
+  const index = siblings.indexOf(anchor);
+  if (index < 0) return {stage:"anchor-not-in-parent"};
+  const outer = siblings[index + 1];
+  if (!isBox(outer)) return {stage:"next-sibling-not-box"};
+  if (outer.visible !== true) return {stage:"outer-hidden"};
+  const outerChildren = outer.getChildren();
+  if (outerChildren.length !== 1 || !isBox(outerChildren[0])) return {stage:"outer-children"};
+  const inner = outerChildren[0];
+  const innerChildren = inner.getChildren();
+  if (innerChildren.length !== 1 || !isBox(innerChildren[0])) return {stage:"inner-children"};
+  const stack = innerChildren[0];
+  const children = stack.getChildren();
+  if (children.length < 2 || !isBox(children[0])) return {stage:"stack-children"};
+  const fingerprint = headerLabels(children[0], isBox, isText).join("|");
+  if (fingerprint !== "Subagents|Shell|esc" && fingerprint !== "Subagents|Shell|Terminals|esc") return {stage:"header-fingerprint"};
+  // The pinned JSX places Subagents immediately after the header, then Shell,
+  // optional Terminals and the hints row. Inactive tabs are hidden placeholders.
+  // Only cap the Subagents scrollbox when that exact layout is present.
+  const expectedChildren = fingerprint === "Subagents|Shell|Terminals|esc" ? 5 : 4;
+  const candidate = children[1];
+  const footer = children.at(-1);
+  const inactive = children.slice(2,-1);
+  let list;
+  if (children.length === expectedChildren && isScroll(candidate) &&
+      candidate.visible === true && isBox(footer) && footer.visible === true &&
+      footer.primaryAxis === "row" &&
+      inactive.every(node => node.visible === false)) {
+    list = candidate;
+  }
+  return {stage:"match",target:{outer,inner,stack,list,listHeight:list ? compactListHeight(list) : undefined}};
+}
+
+export function compactListHeight(list) {
+  // One row per entry in the pinned SubagentsTab, including its empty fallback.
+  // Keep the host's five-row cap for larger lists and preserve native scrolling.
+  return Math.max(1, Math.min(5, list.getChildren().filter(node => node.visible === true).length));
+}
+
+export function findComposer(anchor, isBox, isText, isScroll) {
+  return inspectComposer(anchor, isBox, isText, isScroll).target;
+}
+
+export function sameComposer(a,b) {
+  return !!a && !!b && a.outer === b.outer && a.inner === b.inner &&
+    a.stack === b.stack && a.list === b.list;
+}
+
+const knownLabels = new Set(["Subagents","Shell","Terminals","esc","No active subagents","No inactive subagents"]);
+const knownKinds = new Set(["BoxRenderable","TextRenderable","ScrollBoxRenderable","TextNodeRenderable","RootTextNodeRenderable","TextBufferRenderable","SlotRenderable","LayoutRenderable"]);
+function allowedLabel(value) {
+  if (typeof value !== "string") return "unavailable";
+  const text = value.trim();
+  return knownLabels.has(text) ? text : text === "" ? "empty" : "other";
+}
+function dimension(value) {
+  return typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 1000000 ? value : null;
+}
+
+// Bounded snapshot around our own marker. Never serialize arbitrary nodes.
+export function diagnoseComposer(anchor, isBox, isText) {
+  let matchStage;
+  try { matchStage = inspectComposer(anchor, isBox, isText).stage; }
+  catch { matchStage = "inspection-error"; }
+  const result = {schema:1,matchStage,ancestors:[],truncated:false};
+  let budget = 160;
+  const visited = new Set();
+  function describe(node, depth) {
+    if (!node || budget <= 0 || visited.has(node)) {
+      result.truncated = true;
+      return null;
+    }
+    budget--;
+    visited.add(node);
+    const kind = node.constructor?.name;
+    const entry = {
+      kind:knownKinds.has(kind) ? kind : isText(node) ? "text" : isBox(node) ? "box" : "other",
+      anchor:node === anchor,
+      visible:typeof node.visible === "boolean" ? node.visible : null,
+      x:dimension(node.x),y:dimension(node.y),
+      width:dimension(node.width),height:dimension(node.height),
+      axis:["row","column"].includes(node.primaryAxis) ? node.primaryAxis : null,
+    };
+    if (isText(node)) {
+      try {
+        const size = node.textLength;
+        if (typeof size === "number" && size > 64) {
+          entry.chunksLabel = entry.plainLabel = "other";
+        } else {
+          const chunks = node.chunks;
+          entry.chunksLabel = Array.isArray(chunks) && chunks.length <= 16
+            ? allowedLabel(chunks.map(chunk => chunk.text).join("")) : "unavailable";
+          entry.plainLabel = allowedLabel(node.plainText);
+        }
+      } catch { entry.textRead = "unavailable"; }
+      return entry;
+    }
+    if (typeof node.getChildren !== "function") return entry;
+    const children = node.getChildren();
+    entry.childCount = children.length;
+    if (depth <= 0) {
+      if (children.length) result.truncated = true;
+      return entry;
+    }
+    if (children.length > 12) result.truncated = true;
+    entry.children = [];
+    for (const child of children.slice(0,12)) {
+      if (budget <= 0) { result.truncated = true; break; }
+      entry.children.push(describe(child, depth-1));
+    }
+    return entry;
+  }
+  try {
+    let child = anchor;
+    const seenParents = new Set();
+    for (let level=0; level<3 && child?.parent; level++) {
+      const parent = child.parent;
+      if (seenParents.has(parent) || typeof parent.getChildren !== "function") break;
+      seenParents.add(parent);
+      const siblings = parent.getChildren();
+      const index = siblings.indexOf(child);
+      const neighborhood = {level,childIndex:index,childCount:siblings.length,siblings:[]};
+      result.ancestors.push(neighborhood);
+      if (index < 0) break;
+      // Prefer subsequent siblings; do not walk conversation above the marker.
+      for (let i=index; i<Math.min(index+7,siblings.length); i++) {
+        if (budget <= 0) { result.truncated = true; break; }
+        neighborhood.siblings.push({offset:i-index,tree:describe(siblings[i],6)});
+      }
+      if (siblings.length > index+7) result.truncated = true;
+      child = parent;
+    }
+  } catch { result.readError = true; }
+  return result;
+}
+
+export function restoreComposer(target) {
+  // Pinned v2.3.2 defaults; these OpenTUI 0.9.12 setters have no public getters.
+  // Use only in an isolated experiment, not alongside other layout modifiers.
+  let ok = true;
+  const changes = [[target.inner,"paddingTop",1],[target.inner,"paddingBottom",1],[target.stack,"gap",1]];
+  if (target.list) changes.push([target.list,"maxHeight",5]);
+  for (const [node, property, value] of changes) {
+    try {
+      if (node.isDestroyed !== true) node[property] = value;
+    } catch {
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+// Modes select only the spacing of the already identified native Composer.
+// Native deliberately leaves every layout property untouched.
+const profiles = Object.freeze({
+  dense: Object.freeze({padding:0,gap:0}),
+  compact: Object.freeze({padding:0,gap:1}),
+  comfortable: Object.freeze({padding:1,gap:1}),
+});
+
+export function resolveMode(options = {}) {
+  if (Object.hasOwn(options,"mode")) {
+    return typeof options.mode === "string" &&
+      (options.mode === "native" || Object.hasOwn(profiles,options.mode))
+      ? options.mode : "native";
+  }
+  if (Object.hasOwn(options,"compact")) {
+    return options.compact === true ? "compact" : "native";
+  }
+  return "compact";
+}
+
+export function showProbeState(options = {}) {
+  return options.diagnostics === true || options.debug === true;
+}
+
+export function shrinkComposer(target, mode = "compact") {
+  if (typeof mode !== "string" || !Object.hasOwn(profiles,mode)) {
+    return {ok:true, restored:false};
+  }
+  const profile = profiles[mode];
+  try {
+    target.inner.paddingTop = profile.padding;
+    target.inner.paddingBottom = profile.padding;
+    target.stack.gap = profile.gap;
+    if (target.list) target.list.maxHeight = target.listHeight;
+    return {ok:true, restored:false};
+  } catch {
+    return {ok:false, restored:restoreComposer(target)};
+  }
+}
