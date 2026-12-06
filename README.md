@@ -21,6 +21,27 @@ The plugin-owned model/status line has two columns of padding on each side, alig
 
 Row counts include the status-line inset and are estimates at the same terminal size. Before the inset adjustment, the owner observed 4-row dense, 6-row compact and 8-row comfortable layouts. `mode` overrides the old Boolean `compact` option; `compact:true` now selects compact, `compact:false` selects native. Missing both defaults to compact; invalid explicit values fall back to native. `debug:true` enables probe state text without creating a diagnostic file. `diagnostics:true` enables a read-only diagnostic snapshot and suppresses renderer changes.
 
+## Optional execution metrics (Phase 2)
+
+Enable one additional non-wrapping line inside the existing child-only status slot:
+
+```json
+{"package": "/absolute/path/opencode-tui-compact", "options": {"mode": "comfortable", "metrics": true}}
+```
+
+Example: `Run 1m 13s · Ctx last 15% · Var high`. The existing model/provider line and all Composer spacing presets remain unchanged; enabling metrics adds one row to the estimated heights above, including dense/native. Default is off (only literal `true` enables it); diagnostics suppresses metrics. Narrow panes may clip the right-hand end of the row. No new dependency, provider request, session mutation, renderer-tree mutation or storage is introduced by metrics.
+
+- **Run / Last run**: current execution elapsed time from the host's `SessionInfo.time.busy`, or last finished execution duration from `time.busy` and `time.idle`. Uses host running/idle status and updates once per second while the child slot is mounted. Missing, future or inconsistent timestamps display `Run —`; time is not measured from pane mount or session creation. A resumed execution has its own host start time.
+- **Ctx last**: most recent recorded assistant-step usage after the last completed compaction and before the revert boundary. Mirrors the pinned host sidebar formula (input + output + reasoning + cache read + cache write); percentage uses the matching provider/model's catalog context limit, or token count when the limit is unavailable. Not a live token count or cumulative session usage. A newer model/provider without usage does not inherit the previous model's context percentage. Unknown or invalid usage displays `—`.
+- **Var**: explicit variant ID from the latest observed assistant message's model ref, not the prompt's selected model or inferred reasoning effort. Missing values display `—`; after a model switch it remains the last observed value until the next assistant message. Reverted latest assistant attribution is suppressed.
+
+Source contracts (pinned OpenCode 2.3.2 source):
+- [Session time fields](https://github.com/anomalyco/opencode/blob/c0ad18b402eb2827fc1ee71c171b1177b3fc02d1/packages/schema/src/session.ts)
+- [Assistant model and usage schema](https://github.com/anomalyco/opencode/blob/c0ad18b402eb2827fc1ee71c171b1177b3fc02d1/packages/schema/src/session-message.ts)
+- [Context usage calculation](https://github.com/anomalyco/opencode/blob/c0ad18b402eb2827fc1ee71c171b1177b3fc02d1/packages/tui/src/util/session.ts) and [usage boundary selection](https://github.com/anomalyco/opencode/blob/c0ad18b402eb2827fc1ee71c171b1177b3fc02d1/packages/client/src/solid/usage.ts).
+
+Phase 2 metrics still require a short live child run to verify timer updates, reported context/variant, visual fit and idle freeze. Disabling metrics restores the original status-line height on reload; the existing renderer restoration limitation is unchanged.
+
 ## Local installation and validation (Linux, user-controlled)
 
 Use the master branch for development or a published release tag for a fixed version. Clone into a separate checkout. Use an **isolated** OpenCode 2.3.2 TUI/config/service (do not alter your existing service or global config). No npm install/build is required for the probe: the native Bun TUI loader supports local TSX and shared host runtime imports in the pinned upstream tests. The initial revision loaded successfully on the owner's OpenCode 2.3.2 host.

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Plugin } from "@opencode/plugin/tui";
 import { BoxRenderable, TextRenderable, ScrollBoxRenderable } from "@opentui/core";
 import { createMemo, createSignal, onMount, onCleanup, Show } from "solid-js";
-import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, sameComposer, resolveMode, showProbeState } from "./poc.mjs";
+import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics } from "./poc.mjs";
 
 type Context = Plugin.Context;
 const isBox = (node: unknown) => node instanceof BoxRenderable;
@@ -23,6 +23,26 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
       ctx.data.session.status(props.sessionID),
       session?.agent,
     );
+  });
+
+  const metricsEnabled = showSessionMetrics(ctx.options);
+  const [now, setNow] = createSignal(Date.now());
+  // Separate history-derived metrics from the wall clock; no history scan every second.
+  const observed = createMemo(() => {
+    if (!metricsEnabled) return {};
+    const session = ctx.data.session.get(props.sessionID);
+    if (!session?.parentID) return {};
+    return observedModelMetrics(
+      ctx.data.session.message.list(props.sessionID),
+      ctx.data.location.model.list(session.location),
+      session.revert?.messageID,
+    );
+  });
+  const execution = createMemo(() => {
+    if (!metricsEnabled) return undefined;
+    const session = ctx.data.session.get(props.sessionID);
+    if (!session?.parentID) return undefined;
+    return executionLabel(session.time, ctx.data.session.status(props.sessionID), now());
   });
 
   let anchor: BoxRenderable | undefined;
@@ -78,6 +98,10 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
     }
   }
   onMount(() => {
+    if (metricsEnabled) {
+      const clock = setInterval(() => setNow(Date.now()), 1000);
+      onCleanup(() => clearInterval(clock));
+    }
     // Diagnostics takes precedence over layout mutation.
     if (ctx.options.diagnostics === true) {
       setState("diagnostic pending");
@@ -120,6 +144,9 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
       paddingBottom={mode === "dense" ? 0 : 1}
     >
       <text fg={ctx.theme.text.muted} wrapMode="none">{label()}{showProbeState(ctx.options) ? ` · compact: ${state()}` : ""}</text>
+      <Show when={metricsEnabled}>
+        <text fg={ctx.theme.text.muted} wrapMode="none">{formatSessionMetrics(execution(), observed())}</text>
+      </Show>
     </box>
   );
 }

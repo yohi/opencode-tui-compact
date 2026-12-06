@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, compactListHeight, sameComposer, resolveMode, showProbeState } from "../poc.mjs";
+import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, compactListHeight, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics } from "../poc.mjs";
 
 function makeFixture(labels = ["Subagents","Shell","Terminals","esc"]) {
   const box = (...children) => ({kind:"box",visible:true,getChildren:()=>children,paddingTop:1,paddingBottom:1,gap:1});
@@ -300,4 +300,90 @@ test("debug text is opt-in and diagnostics keeps its state visible", ()=>{
   assert.equal(showProbeState({compact:true}),false);
   assert.equal(showProbeState({debug:true}),true);
   assert.equal(showProbeState({diagnostics:true}),true);
+});
+
+const usage = (input = 1000) => ({input,output:100,reasoning:50,cache:{read:200,write:150}});
+const assistant = (id, model = "m", variant = "high", tokens = usage()) =>
+  ({id,type:"assistant",model:{providerID:"p",id:model,variant},tokens});
+const catalog = [{providerID:"p",id:"m",limit:{context:10000}},
+  {providerID:"p",id:"other",limit:{context:20000}}];
+
+test("metrics require explicit true and diagnostics takes precedence", () => {
+  for (const options of [{},{metrics:false},{metrics:"true"},{metrics:1},{metrics:true,diagnostics:true}])
+    assert.equal(showSessionMetrics(options),false);
+  assert.equal(showSessionMetrics({metrics:true,mode:"native"}),true);
+  assert.equal(showSessionMetrics({metrics:true,mode:"dense"}),true);
+});
+test("elapsed execution uses host busy time, not session creation", () => {
+  assert.equal(executionLabel({created:1,busy:1000,idle:500},"running",74000),"Run 1m 13s");
+  assert.equal(executionLabel({busy:1000},"running",1500),"Run 0s");
+  assert.equal(executionLabel({busy:1000},"running",3661000),"Run 1h 1m");
+});
+test("idle execution freezes at host idle timestamp", () => {
+  assert.equal(executionLabel({busy:1000,idle:74000},"idle",100000),"Last run 1m 13s");
+  assert.equal(executionLabel({busy:1000,idle:74000},"idle",200000),"Last run 1m 13s");
+});
+test("stale or missing execution timestamps are not guessed", () => {
+  for (const [time,state,now] of [
+    [{created:1},"running",10000],[{busy:1000,idle:2000},"running",10000],
+    [{busy:1000,idle:1000},"running",10000],[{busy:11000},"running",10000],
+    [{busy:1000,idle:500},"idle",10000],[{busy:1000},"idle",10000],
+    [{busy:1000,idle:12000},"idle",10000],[{busy:1000},"unknown",10000],
+    [{busy:"1000"},"running",10000],[{busy:1000,idle:NaN},"running",10000],
+    [{busy:1000},"running",NaN],
+  ]) assert.equal(executionLabel(time,state,now),undefined);
+});
+test("context follows host token formula and exact model/provider", () => {
+  assert.deepEqual(observedModelMetrics([assistant("a")],catalog),{variant:"high",tokens:1500,percent:15});
+  assert.deepEqual(observedModelMetrics([assistant("a")],[{providerID:"q",id:"m",limit:{context:10}}]),
+    {variant:"high",tokens:1500,percent:undefined});
+});
+test("latest observed step usage is not cumulative", () => {
+  assert.deepEqual(observedModelMetrics([assistant("a"),assistant("b","m","low",usage(3000))],catalog),
+    {variant:"low",tokens:3500,percent:35});
+});
+test("pending latest step may display last usage of the same model", () => {
+  const latest = {...assistant("b","m","low"),tokens:undefined};
+  assert.deepEqual(observedModelMetrics([assistant("a"),latest],catalog),{variant:"low",tokens:1500,percent:15});
+});
+test("previous model usage is not attributed to the new model", () => {
+  const latest = {...assistant("b","other","low"),tokens:undefined};
+  assert.deepEqual(observedModelMetrics([assistant("a"),latest],catalog),{variant:"low"});
+  const otherProvider = {...latest,model:{providerID:"q",id:"m",variant:"low"}};
+  assert.deepEqual(observedModelMetrics([assistant("a"),otherProvider],catalog),{variant:"low"});
+});
+test("completed compaction clears prior context usage but not variant", () => {
+  const compacted = {id:"c",type:"compaction",status:"completed",tokens:usage()};
+  assert.deepEqual(observedModelMetrics([assistant("a"),compacted],catalog),{variant:"high"});
+  assert.deepEqual(observedModelMetrics([assistant("a"),compacted,assistant("b","m","low",usage(2000))],catalog),
+    {variant:"low",tokens:2500,percent:25});
+  assert.equal(observedModelMetrics([assistant("a"),{...compacted,status:"failed"}],catalog).percent,15);
+});
+test("revert boundary excludes reverted metrics and missing boundary fails closed", () => {
+  const messages=[assistant("a"),{id:"r",type:"user"}];
+  assert.equal(observedModelMetrics(messages,catalog,"r").percent,15);
+  assert.deepEqual(observedModelMetrics([...messages,assistant("b")],catalog,"r"),{});
+  assert.deepEqual(observedModelMetrics(messages,catalog,"missing"),{});
+});
+test("malformed tokens and missing variant are not fabricated", () => {
+  for (const tokens of [null,{},usage(-1),usage(Infinity),{...usage(),cache:{read:0}},
+    {input:0,output:0,reasoning:0,cache:{read:0,write:0}}])
+    assert.deepEqual(observedModelMetrics([assistant("a","m","high",tokens)],catalog),{variant:"high"});
+  const item=assistant("a");delete item.model.variant;
+  assert.equal(observedModelMetrics([item],catalog).variant,undefined);
+  assert.equal(observedModelMetrics([{...item,model:{providerID:"p",id:"m",variant:"  h\u001bigh  "}}],catalog).variant,"h igh");
+});
+test("missing model or messages omit attribution", () => {
+  assert.deepEqual(observedModelMetrics([],catalog),{});
+  assert.deepEqual(observedModelMetrics([{type:"assistant",model:{id:"m"}}],catalog),{});
+});
+test("unknown context limit shows token count, over-limit percentage is not clamped", () => {
+  assert.equal(formatSessionMetrics("Run 4s",observedModelMetrics([assistant("a")],undefined)),
+    "Run 4s · Ctx last 1,500t · Var high");
+  assert.equal(observedModelMetrics([assistant("a","m","high",usage(12000))],catalog).percent,125);
+});
+test("metrics line represents unknowns and retains elapsed / last usage semantics", () => {
+  assert.equal(formatSessionMetrics(undefined,{}),"Run — · Ctx last — · Var —");
+  assert.equal(formatSessionMetrics("Last run 3s",{tokens:1500,percent:15,variant:"high"}),
+    "Last run 3s · Ctx last 15% · Var high");
 });
