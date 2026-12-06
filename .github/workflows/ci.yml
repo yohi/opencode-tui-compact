@@ -39,5 +39,15 @@ jobs:
         with:
           node-version: "26"
           package-manager-cache: false
+      # Temporary lockfile-generation step; removed when the generated lock is committed.
+      - name: Resolve typecheck dependency lock
+        working-directory: typecheck
+        run: |
+          set -euo pipefail
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          node -e 'const fs = require("node:fs"); const data = JSON.parse(fs.readFileSync("package-lock.json","utf8")); for (const [key, pkg] of Object.entries(data.packages)) { if (key && (!pkg.resolved || !pkg.resolved.startsWith("https://registry.npmjs.org/") || !pkg.integrity)) throw Error("Unexpected dependency provenance: " + key); }'
+          echo 'BEGIN_TYPECHECK_LOCKFILE'
+          cat package-lock.json
+          echo 'END_TYPECHECK_LOCKFILE'
       - name: Check TSX against published host types
         run: npm run typecheck
