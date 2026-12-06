@@ -57,9 +57,27 @@ When enabled, the plugin adjusts only its own status slot to the accepted render
 | 1–12 rows | shown | hidden | 0 |
 | Unknown/invalid height | shown | preset behavior | preset default |
 
-These are initial heuristics, not measured fit guarantees. Compared with comfortable/compact plus metrics, the shortest tier saves two plugin-owned rows; dense saves one. The original Composer spacing, five-row list cap, native scrolling, selection, input and restoration are unchanged. Very short panes may still clip native content. This does not manage Herdr panes or resize them. The adaptive option is off by default and only literal true enables it; diagnostics disables adaptation. It never enables metrics when metrics is off. The row and gap return when space increases without restarting the TUI. Native mode still makes no renderer-tree writes.
+These are initial heuristics, not measured fit guarantees. Compared with comfortable/compact plus metrics, the shortest tier saves two plugin-owned rows; dense saves one. Unless the separate adaptive Composer option below is enabled, the original Composer spacing and five-row list cap remain unchanged. Native scrolling, selection, input and restoration are not replaced. Very short panes may still clip native content. This does not manage Herdr panes or resize them. The adaptive option is off by default and only literal true enables it; diagnostics disables adaptation. It never enables metrics when metrics is off. The row and gap return when space increases without restarting the TUI. Native mode still makes no renderer-tree writes.
 
 Source: pinned [OpenTUI CliRenderer public height and resize event](https://github.com/anomalyco/opentui/blob/00c3a441dd50ce33660f73e7515cfabe744bdb0b/packages/core/src/renderer.ts). Verify on the actual host by shrinking and expanding a child pane and checking the original Root, status row, and input behavior. Event listener behavior is unit-tested; actual TSX mount/resize/unmount and screen fit require host evidence.
+
+## Optional adaptive Composer (Phase 2-C)
+
+```json
+{"package": "/absolute/path/opencode-tui-compact", "options": {"mode": "comfortable", "metrics": true, "adaptive": true, "adaptiveComposer": true}}
+```
+
+The independent `adaptiveComposer: true` option is off by default; it extends only the existing strict active Subagents ScrollBox match. It reuses the existing 250ms layout tick and reads the accepted render height, not the number of panes or the plugin marker's height. No new listeners, renderer search scope, entry removal, selection changes, scroll commands, keybindings, or Herdr operations are introduced.
+
+| Render height | Maximum list rows | Native Composer spacing (matched Subagents only) |
+| --- | --- | --- |
+| 21+ or invalid/unknown | 5 | configured preset |
+| 13–20 | 3 | configured preset |
+| 1–12 | 1 | dense (padding 0/0, gap 0) |
+
+The actual cap never exceeds the number of visible entries (minimum 1). Expansion restores the configured preset and ordinary list cap. Shell/Terminals and unmatched lists retain baseline behavior. Native mode and diagnostics do not mutate the renderer. Existing restore-on-target-change, setter failure and cleanup still use pinned native defaults.
+
+These thresholds are initial heuristics, not a fit guarantee. The [pinned native SubagentsTab](https://github.com/anomalyco/opencode/blob/c0ad18b402eb2827fc1ee71c171b1177b3fc02d1/packages/tui/src/routes/session/composer/subagents-tab.tsx) scrolls selection into view when moving or mounting; it does not explicitly re-center on every viewport resize. A selected row may temporarily be off-screen after shrink until native navigation is used. Do not interrupt an off-screen selection without verifying its identity. Check keyboard/mouse navigation, selection visibility, active/inactive filters and Shell/Terminals on the host; if unusable disable adaptiveComposer and restart the TUI. Unit tests do not establish host scrolling or selection behavior. Extremely short panes can still clip the list or hints.
 
 ## Local installation and validation (Linux, user-controlled)
 

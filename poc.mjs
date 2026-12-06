@@ -177,6 +177,30 @@ export function findComposer(anchor, isBox, isText, isScroll) {
   return inspectComposer(anchor, isBox, isText, isScroll).target;
 }
 
+/**
+ * Adapt only the already matched active Subagents list. Do not broaden the
+ * matcher or use the status marker's own height as feedback. The separate
+ * opt-in preserves existing adaptive status behavior.
+ */
+export function planComposer(target, mode, options = {}, rows) {
+  const normal = {target, mode};
+  if (options.adaptiveComposer !== true || options.diagnostics === true ||
+      !Object.hasOwn(profiles, mode) || !target?.list ||
+      !Number.isSafeInteger(rows) || rows <= 0 || rows > 20) return normal;
+  const cap = rows <= 12 ? 1 : 3;
+  return {
+    target: {...target, listHeight: Math.min(target.listHeight, cap)},
+    mode: rows <= 12 ? "dense" : mode,
+  };
+}
+
+// Target identity alone is insufficient: height changes can alter the
+// effective preset without changing the list height (e.g. a single entry).
+export function sameComposerPlan(previous, next) {
+  return !!previous && !!next && sameComposer(previous.target, next.target) &&
+    previous.mode === next.mode && previous.target.listHeight === next.target.listHeight;
+}
+
 export function sameComposer(a,b) {
   return !!a && !!b && a.outer === b.outer && a.inner === b.inner &&
     a.stack === b.stack && a.list === b.list;
