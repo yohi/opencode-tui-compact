@@ -1,12 +1,23 @@
 # OpenCode TUI Compact — Phase 0
 
-**Experimental source-only PoC, not a release.** Target OpenCode 2.3.2 / OpenTUI 0.9.12. Host observations at initial commit: native TSX loading, model/provider display and Herdr coexistence succeeded; compact mode reported NO MATCH. Owner's diagnostic snapshot identified the cause: the nested boxes matched but header chunks were empty; rendered plainText held the exact labels. The compactness correction below has not yet run on the host. No Herdr dependency, server plugin, auth handling, new provider request, process management, or application patch.
+**Experimental source-only PoC, not a release.** Target OpenCode 2.3.2 / OpenTUI 0.9.12. Host observations at initial commit: native TSX loading, model/provider display and Herdr coexistence succeeded; compact mode reported NO MATCH. Owner's diagnostic snapshot identified the cause: the nested boxes matched but header chunks were empty; rendered plainText held the exact labels. The owner then observed a successful four-row dense layout with running model information. The new spacing presets below are not yet host-verified. No Herdr dependency, server plugin, auth handling, new provider request, process management, or application patch.
 
 ## What it probes
 
-- In the public `session.composer.top` slot, a child-only status line reads the latest **observed assistant message** and its provider/model from the child session, not the root's selected model. Session status (Running/Idle/Unknown) is separate from the model label. Pending is explicit; Running shows the latest observed model, even between assistant messages; Idle shows Last model. Catalog lookup uses the child location. No prediction before the assistant message appears.
-- Optional `compact: true` removes vertical padding and stack gaps using OpenTUI setters, and caps the uniquely identified active Subagents scrollbox to its visible entry count (1–5 rows). Shell/Terminals retain their original list height. It does not hide/replace the composer, remove hints, change selection/keys or modify permission/form UI. Host scrolling is retained; interaction still requires live validation. With one row, target height is 3 native rows plus the model line (4 total vs observed 12).
-- Adapter identifies only the immediate next sibling of the plugin's own marker, on the exact host version, with pinned nested box layout and exact rendered plainText header fingerprint (no stale chunks fallback). No match means no mutation. Restoration uses the pinned host defaults (padding 1/1, gap 1, Subagents maxHeight 5), not live snapshots: these OpenTUI setters have no public getters. Do not enable the experiment alongside other renderer layout modifiers. The renderer-tree match is **not** a stable public OpenCode contract. If rollback fails, exit/restart the test TUI. No renderer mutation by default.
+- In the public `session.composer.top` slot, a child-only status line reads the latest **observed assistant message** and its provider/model from the child session, not the root's selected model. Session status (Running/Idle/Unknown), agent when known, and model are shown concisely. Pending is explicit; Running shows the latest observed model, even between assistant messages; Idle prefixes the model with Last:. Normal display omits probe state; debug or diagnostic mode retains it. Catalog lookup uses the child location. No prediction before the assistant message appears.
+- The default `compact` mode removes vertical padding but keeps one row of separation between Composer elements. All three compacting presets cap the uniquely identified active Subagents scrollbox to its visible entry count (1–5 rows). Shell/Terminals retain their original list height. No composer replacement, hint removal, selection/key changes or permission/form UI mutation. Native scrolling remains in place; interaction still requires live validation.
+- Adapter identifies only the immediate next sibling of the plugin's own marker, on the exact host version, with pinned nested box layout and exact rendered plainText header fingerprint (no stale chunks fallback). No match means no mutation. Restoration uses the pinned host defaults (padding 1/1, gap 1, Subagents maxHeight 5), not live snapshots: these OpenTUI setters have no public getters. Do not enable the experiment alongside other renderer layout modifiers. The renderer-tree match is **not** a stable public OpenCode contract. If rollback fails, exit/restart the test TUI. Explicit native mode disables renderer mutation. Diagnostics always takes precedence over every preset.
+
+## Display presets
+
+| mode | top/bottom padding | stack gap | Subagents list | total rows (one entry, incl. model) |
+| --- | --- | --- | --- | --- |
+| dense | 0/0 | 0 | 1–5 | 4 |
+| compact (default) | 0/0 | 1 | 1–5 | 6 |
+| comfortable | 1/1 | 1 | 1–5 | 8 |
+| native | unchanged | unchanged | unchanged | 12 |
+
+Row counts are estimates except the previously observed dense and native cases at the same terminal size. `mode` overrides the old Boolean `compact` option; `compact:true` now selects compact, `compact:false` selects native. Missing both defaults to compact; invalid explicit values fall back to native. `debug:true` enables probe state text without creating a diagnostic file. `diagnostics:true` enables a read-only diagnostic snapshot and suppresses renderer changes.
 
 ## Local probe (Linux, user-controlled)
 
@@ -21,7 +32,7 @@ npm test
 Append to the isolated `cli.json` existing plugins array, preserving all other entries; use an absolute checkout path. First test model-only, with no renderer mutation:
 
 ```json
-{"package": "/absolute/path/opencode-tui-compact", "options": {"compact": false}}
+{"package": "/absolute/path/opencode-tui-compact", "options": {"mode": "native"}}
 ```
 
 Optional **read-only diagnostic mode** (not required for the resolved header mismatch):
@@ -41,12 +52,12 @@ find "${TMPDIR:-/tmp}" -maxdepth 2 -user "$(id -u)" -type f \
 The header mismatch is now understood; enable compact mode in the isolated config:
 
 ```json
-{"package": "/absolute/path/opencode-tui-compact", "options": {"compact": true, "diagnostics": false}}
+{"package": "/absolute/path/opencode-tui-compact", "options": {"mode": "compact", "diagnostics": false}}
 ```
 
-Use a permitted read-only subagent task with an existing approved local/free model; no additional paid model calls are required by the plugin. Observe the child from before the first assistant message until completion. Verify root unchanged, child model matches the actual message, pending/last labels, normal tab navigation/scroll, permissions/forms, and no interference with Herdr passive attach. Check compact status: "list N/5" means padding/gap and list cap setters returned; "padding set" means only padding/gap changed. Neither is visual acceptance. Verify one row, changing counts, more than five entries, scrolling, and tab switching. "no match" means untouched. Capture before/after row counts at the same terminal dimensions and same UI state. Exercise disable/unload and navigate away/back; verify the original layout returns. If no match, crash, input regression, or no net saving, stop and record that observation; do not broaden renderer matching automatically.
+Use a permitted read-only subagent task with an existing approved local/free model; no additional paid model calls are required by the plugin. Observe the child from before the first assistant message until completion. Verify root unchanged, child model matches the actual message, pending/last labels and readability, normal tab navigation/scroll, permissions/forms, and no interference with Herdr passive attach. With debug:true only, check compact status: "list N/5" means padding/gap and list cap setters returned; "padding set" means only padding/gap changed. Neither is visual acceptance. Verify one row, changing counts, more than five entries, scrolling, and tab switching. "no match" means untouched. Capture before/after row counts at the same terminal dimensions and same UI state. Exercise disable/unload and navigate away/back; verify the original layout returns. If no match, crash, input regression, or no net saving, stop and record that observation; do not broaden renderer matching automatically.
 
-Remove only this plugin entry (or set compact false for model-only) and restart the isolated test TUI. Do not stop or modify the existing production service.
+Remove only this plugin entry (or set mode to native for model-only) and restart the isolated test TUI. Do not stop or modify the existing production service.
 
 ## Source basis
 
@@ -58,4 +69,4 @@ Remove only this plugin entry (or set compact false for model-only) and restart 
 
 ## Stop condition
 
-Phase 0 compact correction: matcher is aligned to the observed host tree. The expected reduction is not yet measured. Visual reduction, restore, and input behavior must be measured before considering MVP. No publication, merge, CI setup, or Phase 1 is authorized by this PoC.
+Phase 0 spacing refinement: dense mode and the matcher are host-observed; the new compact/comfortable presets and full interaction/restoration are not yet host-verified. Visual reduction, restore, and input behavior must be measured before considering MVP. No publication, merge, CI setup, or Phase 1 is authorized by this PoC.

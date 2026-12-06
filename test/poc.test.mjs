@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, compactListHeight, sameComposer } from "../poc.mjs";
+import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, compactListHeight, sameComposer, resolveMode, showProbeState } from "../poc.mjs";
 
 function makeFixture(labels = ["Subagents","Shell","Terminals","esc"]) {
   const box = (...children) => ({kind:"box",visible:true,getChildren:()=>children,paddingTop:1,paddingBottom:1,gap:1});
@@ -14,19 +14,19 @@ function makeFixture(labels = ["Subagents","Shell","Terminals","esc"]) {
   return {anchor,outer,inner,stack,isBox:n=>n?.kind==="box",isText:n=>n?.kind==="text",box};
 }
 
-test("active assistant model uses observed provider and catalog name", ()=>{assert.equal(modelLabel([{type:"assistant",model:{providerID:"p",id:"m"},time:{created:1}}],[{providerID:"p",id:"m",name:"Model M"}],"running"),"Running · Observed model: Model M (p)") });
+test("active assistant model uses observed provider and catalog name", ()=>{assert.equal(modelLabel([{type:"assistant",model:{providerID:"p",id:"m"},time:{created:1}}],[{providerID:"p",id:"m",name:"Model M"}],"running"),"Running · Model M (p)") });
 
 test("no assistant is pending rather than inherited root model", ()=>{assert.equal(modelLabel([{type:"user",model:{providerID:"root",id:"x"}}],[],"running"),"Running · Model: pending")});
 
-test("completed assistant does not imply session idle", ()=>{assert.equal(modelLabel([{type:"assistant",model:{providerID:"p",id:"m"},time:{completed:2}}],[],"running"),"Running · Observed model: p/m")});
+test("completed assistant does not imply session idle", ()=>{assert.equal(modelLabel([{type:"assistant",model:{providerID:"p",id:"m"},time:{completed:2}}],[],"running"),"Running · p/m")});
 
-test("latest assistant wins over earlier model", ()=>{assert.equal(modelLabel([{type:"assistant",model:{providerID:"p",id:"old"},time:{completed:1}},{type:"assistant",model:{providerID:"q",id:"new"},time:{created:2}}],[],"running"),"Running · Observed model: q/new")});
+test("latest assistant wins over earlier model", ()=>{assert.equal(modelLabel([{type:"assistant",model:{providerID:"p",id:"old"},time:{completed:1}},{type:"assistant",model:{providerID:"q",id:"new"},time:{created:2}}],[],"running"),"Running · q/new")});
 
 test("malformed model is not guessed", ()=>{assert.equal(modelLabel([{type:"assistant",model:{id:"m"}}],[],"running"),"Running · Model: pending")});
 
-test("control characters are removed", ()=>{assert.equal(modelLabel([{type:"assistant",model:{providerID:"p",id:"m\nx"}}],[],"running"),"Running · Observed model: p/m x")});
+test("control characters are removed", ()=>{assert.equal(modelLabel([{type:"assistant",model:{providerID:"p",id:"m\nx"}}],[],"running"),"Running · p/m x")});
 
-test("composer fingerprint permits pinned layout and reversible padding change", ()=>{const f=makeFixture();const target=findComposer(f.anchor,f.isBox,f.isText);assert.equal(target.inner,f.inner);assert.equal(shrinkComposer(target).ok,true);assert.equal(f.inner.paddingTop,0);assert.equal(f.inner.paddingBottom,0);assert.equal(f.stack.gap,0);assert.equal(restoreComposer(target),true);assert.equal(f.inner.paddingTop,1);assert.equal(f.inner.paddingBottom,1);assert.equal(f.stack.gap,1)});
+test("composer fingerprint permits pinned layout and reversible padding change", ()=>{const f=makeFixture();const target=findComposer(f.anchor,f.isBox,f.isText);assert.equal(target.inner,f.inner);assert.equal(shrinkComposer(target).ok,true);assert.equal(f.inner.paddingTop,0);assert.equal(f.inner.paddingBottom,0);assert.equal(f.stack.gap,1);assert.equal(restoreComposer(target),true);assert.equal(f.inner.paddingTop,1);assert.equal(f.inner.paddingBottom,1);assert.equal(f.stack.gap,1)});
 
 test("two-tab composer supported", ()=>{const f=makeFixture(["Subagents","Shell","esc"]);assert.equal(findComposer(f.anchor,f.isBox,f.isText).outer,f.outer)});
 
@@ -36,12 +36,12 @@ test("hidden composer is rejected", ()=>{const f=makeFixture();f.outer.visible=f
 
 test("interposed sibling is rejected without scanning other nodes", ()=>{const f=makeFixture();f.anchor.parent=f.box(f.anchor,f.box(),f.outer);assert.equal(findComposer(f.anchor,f.isBox,f.isText),undefined)});
 
-test("partial mutation rolls back and reports failure", ()=>{const f=makeFixture();Object.defineProperty(f.stack,"gap",{set(value){if(value===0)throw Error("fixture");}});const result=shrinkComposer(findComposer(f.anchor,f.isBox,f.isText));assert.equal(result.ok,false);assert.equal(result.restored,true);assert.equal(f.inner.paddingTop,1);assert.equal(f.inner.paddingBottom,1)});
+test("partial mutation rolls back and reports failure", ()=>{const f=makeFixture();Object.defineProperty(f.stack,"gap",{set(value){if(value===0)throw Error("fixture");}});const result=shrinkComposer(findComposer(f.anchor,f.isBox,f.isText),"dense");assert.equal(result.ok,false);assert.equal(result.restored,true);assert.equal(f.inner.paddingTop,1);assert.equal(f.inner.paddingBottom,1)});
 
 test("idle and unknown statuses do not imply an active model", ()=>{
   const messages=[{type:"assistant",model:{providerID:"p",id:"m"},time:{completed:2}}];
-  assert.equal(modelLabel(messages,[],"idle"),"Idle · Last model: p/m");
-  assert.equal(modelLabel(messages,[],undefined),"Unknown · Observed model: p/m");
+  assert.equal(modelLabel(messages,[],"idle"),"Idle · Last: p/m");
+  assert.equal(modelLabel(messages,[],undefined),"Unknown · p/m");
 });
 
 test("diagnosis identifies header mismatch without exposing arbitrary text", ()=>{
@@ -119,7 +119,7 @@ test("observed host tree: one row, empty chunks, visible Subagents scrollbox", (
   assert.equal(shrinkComposer(t).ok,true);
   assert.equal(f.inner.paddingTop,0);
   assert.equal(f.inner.paddingBottom,0);
-  assert.equal(f.stack.gap,0);
+  assert.equal(f.stack.gap,1);
   assert.equal(f.list.maxHeight,1);
   assert.equal(restoreComposer(t),true);
   assert.equal(f.list.maxHeight,5);
@@ -230,4 +230,74 @@ test("destroyed list is skipped when restoring a remounted tab", ()=>{
   Object.defineProperty(f.list,"maxHeight",{set(){throw Error("destroyed");}});
   assert.equal(restoreComposer(old),true);
   assert.equal(f.inner.paddingTop,1);
+});
+
+test("compact is the default including legacy true; false is native", ()=>{
+  assert.equal(resolveMode(), "compact");
+  assert.equal(resolveMode({compact:true}), "compact");
+  assert.equal(resolveMode({compact:false}), "native");
+});
+
+test("explicit modes override the legacy flag", ()=>{
+  for (const mode of ["dense","compact","comfortable","native"]) {
+    assert.equal(resolveMode({mode,compact:false}),mode);
+    assert.equal(resolveMode({mode,compact:true}),mode);
+  }
+});
+
+test("invalid modes and legacy types degrade to native", ()=>{
+  for (const mode of ["typo","constructor","__proto__",null,1,undefined]) {
+    assert.equal(resolveMode({mode,compact:true}),"native");
+  }
+  assert.equal(resolveMode({compact:"true"}),"native");
+});
+
+test("spacing profiles preserve native list behavior and restore pinned defaults", ()=>{
+  for (const [mode,padding,gap] of [["dense",0,0],["compact",0,1],["comfortable",1,1]]) {
+    const f=liveFixture();
+    const t=match(f);
+    assert.equal(shrinkComposer(t,mode).ok,true);
+    assert.equal(f.inner.paddingTop,padding);
+    assert.equal(f.inner.paddingBottom,padding);
+    assert.equal(f.stack.gap,gap);
+    assert.equal(f.list.maxHeight,1);
+    assert.equal(restoreComposer(t),true);
+    assert.equal(f.inner.paddingTop,1);
+    assert.equal(f.inner.paddingBottom,1);
+    assert.equal(f.stack.gap,1);
+    assert.equal(f.list.maxHeight,5);
+  }
+});
+
+test("native and invalid modes do not perform any layout writes", ()=>{
+  const f=liveFixture();
+  const t=match(f);
+  for(const [node,key] of [[f.inner,"paddingTop"],[f.inner,"paddingBottom"],[f.stack,"gap"],[f.list,"maxHeight"]]) {
+    Object.defineProperty(node,key,{set(){throw Error("unexpected write");}});
+  }
+  for(const mode of ["native","constructor","invalid"]) assert.equal(shrinkComposer(t,mode).ok,true);
+});
+
+test("all compact profiles keep up to five list rows", ()=>{
+  for(const mode of ["dense","compact","comfortable"]) {
+    const f=liveFixture(8);
+    assert.equal(shrinkComposer(match(f),mode).ok,true);
+    assert.equal(f.list.maxHeight,5);
+    assert.equal(f.list.getChildren().length,8);
+  }
+});
+
+test("short model label includes actual assistant agent when known", ()=>{
+  assert.equal(modelLabel([{type:"assistant",agent:"explore",model:{providerID:"p",id:"m"}}],[{providerID:"p",id:"m",name:"Model M"}],"running","fallback"),"Running · Explore · Model M (p)");
+});
+
+test("session agent may label a pending model but never supplies a model guess", ()=>{
+  assert.equal(modelLabel([],[],"running","explore"),"Running · Explore · Model: pending");
+});
+
+test("debug text is opt-in and diagnostics keeps its state visible", ()=>{
+  assert.equal(showProbeState({}),false);
+  assert.equal(showProbeState({compact:true}),false);
+  assert.equal(showProbeState({debug:true}),true);
+  assert.equal(showProbeState({diagnostics:true}),true);
 });

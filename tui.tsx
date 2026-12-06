@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Plugin } from "@opencode/plugin/tui";
 import { BoxRenderable, TextRenderable, ScrollBoxRenderable } from "@opentui/core";
 import { createMemo, createSignal, onMount, onCleanup, Show } from "solid-js";
-import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, sameComposer } from "./poc.mjs";
+import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, sameComposer, resolveMode, showProbeState } from "./poc.mjs";
 
 type Context = Plugin.Context;
 const isBox = (node: unknown) => node instanceof BoxRenderable;
@@ -13,6 +13,7 @@ const isScroll = (node: unknown) => node instanceof ScrollBoxRenderable;
 
 function ChildProbe(props: { context: Context; sessionID: string }) {
   const ctx = props.context;
+  const mode = resolveMode(ctx.options);
   const [state, setState] = createSignal("off");
   const label = createMemo(() => {
     const session = ctx.data.session.get(props.sessionID);
@@ -20,6 +21,7 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
       ctx.data.session.message.list(props.sessionID),
       ctx.data.location.model.list(session?.location ?? ctx.location),
       ctx.data.session.status(props.sessionID),
+      session?.agent,
     );
   });
 
@@ -57,13 +59,14 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
         return;
       }
       if (target && target.listHeight === next.listHeight) return;
-      const result = shrinkComposer(next);
+      const result = shrinkComposer(next, mode);
       if (!result.ok) {
         // shrinkComposer has already attempted to restore this target.
         target = undefined;
         disabled = true;
         setState(result.restored ? "failed; restored" : "restore failed");
         if (!result.restored) warn();
+        else ctx.ui.toast.show({title:"TUI compact",message:"Layout change failed; native layout restored.",variant:"warning"});
         return;
       }
       target = next;
@@ -97,7 +100,7 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
       onCleanup(() => clearTimeout(timer));
       return;
     }
-    if (ctx.options.compact !== true) return;
+    if (mode === "native") return;
     setState("probing");
     // Renderer tree may not yet exist at Solid mount; bounded scan of one sibling.
     const timer = setInterval(tick, 250);
@@ -109,7 +112,7 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
 
   return (
     <box ref={(node: BoxRenderable) => { anchor = node; }} flexShrink={0} minWidth={0}>
-      <text fg={ctx.theme.text.muted} wrapMode="none">{label()} · compact: {state()}</text>
+      <text fg={ctx.theme.text.muted} wrapMode="none">{label()}{showProbeState(ctx.options) ? ` · compact: ${state()}` : ""}</text>
     </box>
   );
 }

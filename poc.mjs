@@ -2,18 +2,21 @@ function cleanText(value) {
   return typeof value === "string" ? value.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, " ").trim().slice(0, 160) : "";
 }
 
-export function modelLabel(messages, models, status) {
+export function modelLabel(messages, models, status, agent) {
   const msg = messages.findLast(item => item.type === "assistant");
   const provider = cleanText(msg?.model?.providerID);
   const id = cleanText(msg?.model?.id);
   const state = status === "running" ? "Running" : status === "idle" ? "Idle" : "Unknown";
-  if (!provider || !id) return `${state} · Model: pending`;
+  const rawAgent = cleanText(msg?.agent) || cleanText(agent);
+  const agentName = rawAgent ? rawAgent[0].toUpperCase() + rawAgent.slice(1) : "";
+  const prefix = [state, agentName].filter(Boolean).join(" · ");
+  if (!provider || !id) return `${prefix} · Model: pending`;
   const model = models?.find(item => item.providerID === msg.model.providerID && item.id === msg.model.id);
   const name = cleanText(model?.name);
   const label = name ? `${name} (${provider})` : `${provider}/${id}`;
   // A running session may be executing tools between assistant messages.
   // This is the latest observed model, not a prediction of the next call.
-  return `${state} · ${status === "idle" ? "Last model" : "Observed model"}: ${label}`;
+  return `${prefix} · ${status === "idle" ? "Last: " : ""}${label}`;
 }
 
 function headerLabels(node, isBox, isText, depth = 0) {
@@ -179,11 +182,39 @@ export function restoreComposer(target) {
   return ok;
 }
 
-export function shrinkComposer(target) {
+// Modes select only the spacing of the already identified native Composer.
+// Native deliberately leaves every layout property untouched.
+const profiles = Object.freeze({
+  dense: Object.freeze({padding:0,gap:0}),
+  compact: Object.freeze({padding:0,gap:1}),
+  comfortable: Object.freeze({padding:1,gap:1}),
+});
+
+export function resolveMode(options = {}) {
+  if (Object.hasOwn(options,"mode")) {
+    return typeof options.mode === "string" &&
+      (options.mode === "native" || Object.hasOwn(profiles,options.mode))
+      ? options.mode : "native";
+  }
+  if (Object.hasOwn(options,"compact")) {
+    return options.compact === true ? "compact" : "native";
+  }
+  return "compact";
+}
+
+export function showProbeState(options = {}) {
+  return options.diagnostics === true || options.debug === true;
+}
+
+export function shrinkComposer(target, mode = "compact") {
+  if (typeof mode !== "string" || !Object.hasOwn(profiles,mode)) {
+    return {ok:true, restored:false};
+  }
+  const profile = profiles[mode];
   try {
-    target.inner.paddingTop = 0;
-    target.inner.paddingBottom = 0;
-    target.stack.gap = 0;
+    target.inner.paddingTop = profile.padding;
+    target.inner.paddingBottom = profile.padding;
+    target.stack.gap = profile.gap;
     if (target.list) target.list.maxHeight = target.listHeight;
     return {ok:true, restored:false};
   } catch {
