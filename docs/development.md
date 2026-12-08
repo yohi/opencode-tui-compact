@@ -25,14 +25,14 @@ CI runs both jobs independently with read-only contents permissions. A skipped o
 
 ## Release management
 
-The first bootstrap release v0.1.0-alpha.1 is already published; do not recreate it. The current caller checks that this tag is an ancestor of master and its GitHub prerelease is published. Release Please and Version Guard are reused from [yohi/.github](https://github.com/yohi/.github), currently pinned by the actual workflow files; do not independently change package and manifest versions for a feature PR. No registry publication or release assets job.
+The first bootstrap release v0.1.0-alpha.1 is already published; do not recreate it. The current caller checks that this tag is an ancestor of master and its GitHub prerelease is published. Release Please and Version Guard are reused from [yohi/.github](https://github.com/yohi/.github), currently pinned by the actual workflow files; do not independently change package and manifest versions for a feature PR. New releases use the shared GitHub Packages publication and release-assets workflows. The master push runs tests, isolated typecheck and `scripts/pack-release.sh` before release creation; only a newly created release can publish the tested tarball. CI also checks package contents. Pre-release packages use the `next` dist-tag. The two historical source-only tags are not republished.
 
 1. Merge approved feature/maintenance PRs after CI.
 2. Use the same-repository Release Please PR and choose the channel/bump or explicit version labels per the shared contract.
 3. Confirm the actual candidate package/manifest and exact PR HEAD CI plus Version Guard. Bot-generated runs may require Owner approval. A missing check, startup_failure or action_required is not a pass.
-4. Merge only the verified Release PR and confirm the expected tag and published GitHub Release.
+4. Merge only the verified Release PR and confirm the expected tag, successful package publication and uploaded tarball.
 
-The historical label-trigger startup failure and approval behavior are tracked in [shared issue #15](https://github.com/yohi/.github/issues/15). Shared migration is a separate workstream. This repository's existing caller uses master push and pull_request_target label events; consult the shared issue and current pin before choosing an authorized fallback. Do not disable the Guard or broaden policy to force a release. Owner manages Actions permissions and approves publication.
+The historical label-trigger startup failure and approval behavior are tracked in [shared issue #15](https://github.com/yohi/.github/issues/15). The updated caller uses master push and workflow_dispatch; dispatch handles label-driven Release PR creation only, not package publication. Consult the shared issue and current pin if the release PR is not created. Do not disable the Guard or broaden policy to force a release. Owner manages Actions permissions and approves publication.
 
 ## Stability boundary
 

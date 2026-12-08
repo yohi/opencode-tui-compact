@@ -1,6 +1,6 @@
 # OpenCode TUI Compact
 
-A source-only OpenCode TUI plugin for compact child-session panes. See the [GitHub releases](https://github.com/yohi/opencode-tui-compact/releases) for published versions.
+An OpenCode TUI plugin for compact child-session panes. See the [GitHub releases](https://github.com/yohi/opencode-tui-compact/releases) for published versions.
 
 **Alpha — supported target: OpenCode 2.3.2, observed OpenTUI 0.9.12.** The plugin is experimental; other versions and platforms are not certified. Linux with Herdr is the observed environment, but Herdr is not required by the plugin. See [compatibility and limitations](docs/compatibility.md).
 
@@ -15,6 +15,12 @@ A source-only OpenCode TUI plugin for compact child-session panes. See the [GitH
 No server plugin, provider calls, authentication changes, process management, Herdr integration or application fork. Root Sessions are not targeted.
 
 ## Install
+
+### Versioned package
+
+New releases produced by the package publication workflow are distributed through GitHub Packages and as a `.tgz` release asset. Earlier tags (through v0.1.0-alpha.2) remain source-only; do not assume a tag has a registry package. Choose a version confirmed by `npm view @yohi/opencode-tui-compact@VERSION --registry=https://npm.pkg.github.com version`. Configure GitHub Packages access using your own npm configuration and a read-only package credential; do not put credentials in `cli.json` or this repository. Replace `VERSION` with the published version, then register `{"package":"@yohi/opencode-tui-compact@VERSION","options":{"mode":"native"}}` in the active `cli.json` plugins array. Restart the TUI. Registry resolution depends on the host loader honoring the configured registry and authentication; verify this before replacing a working source entry. Never load the same plugin twice.
+
+### Source checkout (older releases or development)
 
 Use an isolated OpenCode 2.3.2 configuration/TUI first. Choose a **published tag** from [Releases](https://github.com/yohi/opencode-tui-compact/releases), not an unmerged Release PR or a candidate package version.
 
@@ -80,7 +86,7 @@ On narrow panes the extra metrics row can be hidden automatically. `Ctx last` is
 
 ## Update, rollback and uninstall
 
-Record the currently loaded commit/tag and stop the affected TUI before changing the checkout. Do not discard local changes or switch an active host's files mid-session.
+For registry packages, stop the affected TUI, change only the pinned version in `cli.json` to a verified published version, and restart. Roll back by restoring the previous package reference. For source installations, record the currently loaded commit/tag and stop the affected TUI before changing the checkout. Do not discard local changes or switch an active host's files mid-session.
 
 ```sh
 git status --short
@@ -107,4 +113,4 @@ Read that tag's README and release notes, retain compatible options, and relaunc
 
 `npm test` runs the dependency-free Node logic tests. `npm run typecheck` installs lockfile-pinned development dependencies with npm ci in a disposable directory and checks TSX against published host types; it is not required for plugin installation. See [development and release procedures](docs/development.md).
 
-MIT licensed. The package is private; installation is from source, not an npm publication.
+MIT licensed. Published packages contain TSX and its local JS helper, not a bundled OpenTUI/Solid runtime.
