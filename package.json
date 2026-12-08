@@ -1,6 +1,6 @@
 {
   "name": "@yohi/opencode-tui-compact",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0",
   "type": "module",
   "description": "Compact child-session status and Composer for OpenCode TUI",
   "exports": {
