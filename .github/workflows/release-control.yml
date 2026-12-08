@@ -2,9 +2,7 @@ name: Release
 on:
   push:
     branches: [master]
-  pull_request_target:
-    branches: [master]
-    types: [labeled, unlabeled]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,11 +10,7 @@ permissions:
 jobs:
   bootstrap-ready:
     # Only trusted default-branch code; never check out a PR head here.
-    if: >-
-      ${{ github.event_name == 'push' ||
-          (github.event.pull_request.head.repo.full_name == github.repository &&
-           startsWith(github.event.pull_request.head.ref, 'release-please--') &&
-           startsWith(github.event.label.name, 'release: ')) }}
+    if: ${{ github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -24,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
-          ref: refs/heads/master
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Require published initial alpha
@@ -45,13 +39,73 @@ jobs:
             --jq '.isDraft == false and .isPrerelease == true' | grep -qx true
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
-  release:
+  build:
     needs: bootstrap-ready
-    if: ${{ needs.bootstrap-ready.outputs.ready == 'true' }}
+    if: ${{ github.event_name == 'push' && needs.bootstrap-ready.outputs.ready == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      asset_file: ${{ steps.pack.outputs.asset_file }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - run: npm test
+      - run: npm run typecheck
+      - name: Pack tested source
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-package"
+          file="$(bash scripts/pack-release.sh "$RUNNER_TEMP/release-package")"
+          echo "asset_file=$file" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-package
+          path: ${{ runner.temp }}/release-package/${{ steps.pack.outputs.asset_file }}
+          if-no-files-found: error
+
+  release:
+    needs: [bootstrap-ready, build]
+    if: >-
+      ${{ !cancelled() && needs.bootstrap-ready.outputs.ready == 'true' &&
+          ((github.event_name == 'push' && needs.build.result == 'success') ||
+           (github.event_name == 'workflow_dispatch' && needs.build.result == 'skipped')) }}
     permissions:
       contents: write
       pull-requests: write
       issues: read
-    uses: yohi/.github/.github/workflows/common-release-please.yml@39964bc76b175b1376d1daa9726ccf5a72530923
+    uses: yohi/.github/.github/workflows/common-release-please.yml@926a5360f38a9daf9bcb59cfb60c5cf2a178428d
     with:
       label_driven: true
+
+  publish:
+    needs: [build, release]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.release.result == 'success' && needs.release.outputs.release_created == 'true' }}
+    permissions:
+      contents: read
+      packages: write
+    uses: yohi/.github/.github/workflows/common-publish-npm.yml@926a5360f38a9daf9bcb59cfb60c5cf2a178428d
+    with:
+      tag: ${{ needs.release.outputs.tag_name }}
+      artifact_name: release-package
+      asset_file: ${{ needs.build.outputs.asset_file }}
+
+  assets:
+    needs: [build, release, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    permissions:
+      contents: write
+    uses: yohi/.github/.github/workflows/common-release-assets.yml@926a5360f38a9daf9bcb59cfb60c5cf2a178428d
+    with:
+      tag: ${{ needs.release.outputs.tag_name }}
+      artifact_name: release-package
+      asset_file: ${{ needs.build.outputs.asset_file }}
