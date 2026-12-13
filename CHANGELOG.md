@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.0-alpha.1](https://github.com/yohi/opencode-tui-compact/compare/v0.1.0...v0.2.0-alpha.1) (2026-12-13)
+
+
+### Features
+
+* OpenCode 2.5.1互換性候補を追加 ([45465e2](https://github.com/yohi/opencode-tui-compact/commit/45465e245cf1e43f08cd5d68c1a487df83c7257b))
+* OpenCode 2.5.1互換性候補を追加 ([4993308](https://github.com/yohi/opencode-tui-compact/commit/49933088ecbb7c31e1720729bb43aeb9e396c1bb))
+
+
+### Bug Fixes
+
+* **ci:** OpenCode 2.5.1型検証用lockfileを整合 ([eaaef15](https://github.com/yohi/opencode-tui-compact/commit/eaaef151828cf6b4ea4e355a224caa2392f65a1f))
+* **tui:** OpenCode 2.5.1 Child Composer構造に対応 ([3038377](https://github.com/yohi/opencode-tui-compact/commit/303837785b08724c3818d169e3b9f4e1cebf6a37))
+
 ## [0.1.0](https://github.com/yohi/opencode-tui-compact/compare/v0.1.0-alpha.2...v0.1.0) (2026-12-08)
 
 
