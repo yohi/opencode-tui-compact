@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EventEmitter } from "node:events";
-import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, compactListHeight, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics, statusLayout, observeRenderRows, planComposer, sameComposerPlan, displayOptions, statusTone, contextTone, toneColor, modelStatusParts, sessionMetricParts } from "../poc.mjs";
+import { isSupportedHostVersion, modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, compactListHeight, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics, statusLayout, observeRenderRows, planComposer, sameComposerPlan, displayOptions, statusTone, contextTone, toneColor, modelStatusParts, sessionMetricParts } from "../poc.mjs";
+
+test("host version matcher accepts only verified exact versions", ()=>{
+  for (const version of ["2.3.2","2.5.1"]) assert.equal(isSupportedHostVersion(version),true);
+  for (const version of ["2.4.2","2.5.0","2.5.2","2.6.0","2.5.1-preview.1","",undefined,null,2.5]) {
+    assert.equal(isSupportedHostVersion(version),false);
+  }
+});
 
 function makeFixture(labels = ["Subagents","Shell","Terminals","esc"]) {
   const box = (...children) => ({kind:"box",visible:true,getChildren:()=>children,paddingTop:1,paddingBottom:1,gap:1});
@@ -111,6 +118,53 @@ function liveFixture(count=1, tabs=3) {
   return {...f,rows,list,children,isBox,isScroll};
 }
 const match=f=>findComposer(f.anchor,f.isBox,f.isText,f.isScroll);
+
+function scriptsFixture({active="Subagents",terminals=true}={}) {
+  const labels=terminals
+    ? ["Subagents","Shell","Scripts","Terminals","esc"]
+    : ["Subagents","Shell","Scripts","esc"];
+  const f=makeFixture(labels);
+  const rows=[f.box()];
+  const subagents=f.box(...rows);
+  subagents.kind="scroll";subagents.maxHeight=5;
+  subagents.getChildren=()=>rows;
+  const shell=f.box();shell.kind="scroll";shell.maxHeight=5;
+  const scripts=f.box();scripts.kind="scroll";scripts.maxHeight=5;
+  const terminal=f.box();terminal.kind="scroll";terminal.maxHeight=5;
+  const footer=f.box();footer.primaryAxis="row";
+  const views={Subagents:subagents,Shell:shell,Scripts:scripts,Terminals:terminal};
+  for (const [name,node] of Object.entries(views)) node.visible=name===active;
+  const children=terminals
+    ? [f.stack.getChildren()[0],subagents,shell,scripts,terminal,footer]
+    : [f.stack.getChildren()[0],subagents,shell,scripts,footer];
+  f.stack.getChildren=()=>children;
+  const isBox=n=>n?.kind==="box"||n?.kind==="scroll";
+  const isScroll=n=>n?.kind==="scroll";
+  return {...f,children,subagents,shell,scripts,terminal,isBox,isScroll};
+}
+
+test("2.5.1 Scripts tab tree compacts only the active Subagents scrollbox",()=>{
+  for (const terminals of [false,true]) {
+    const f=scriptsFixture({terminals});
+    const target=match(f);
+    assert.equal(target?.list,f.subagents);
+    assert.equal(shrinkComposer(target).ok,true);
+    assert.equal(f.subagents.maxHeight,1);
+    assert.equal(f.scripts.maxHeight,5);
+    assert.equal(f.shell.maxHeight,5);
+    assert.equal(f.terminal.maxHeight,5);
+    assert.equal(restoreComposer(target),true);
+  }
+});
+
+test("2.5.1 Scripts tab active tree does not match or mutate another ScrollBox",()=>{
+  const f=scriptsFixture({active:"Scripts"});
+  assert.equal(match(f).list,undefined);
+  assert.equal(f.subagents.maxHeight,5);
+  assert.equal(f.scripts.maxHeight,5);
+  assert.equal(f.shell.maxHeight,5);
+  assert.equal(f.terminal.maxHeight,5);
+});
 
 test("observed host tree: one row, empty chunks, visible Subagents scrollbox", ()=>{
   const f=liveFixture();

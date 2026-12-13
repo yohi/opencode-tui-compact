@@ -68,6 +68,10 @@ export function modelStatusParts(messages, models, status, agent, options = {}) 
   return {state, tone: statusTone(status, display.colors), detail: parts.slice(1).map(part => ` · ${part}`).join("")};
 }
 
+export function isSupportedHostVersion(version) {
+  return version === "2.3.2" || version === "2.5.1";
+}
+
 export function modelLabel(messages, models, status, agent, options = {}) {
   const p = modelStatusParts(messages, models, status, agent, options);
   return p.state + p.detail;
@@ -214,11 +218,17 @@ function inspectComposer(anchor, isBox, isText, isScroll = () => false) {
   const children = stack.getChildren();
   if (children.length < 2 || !isBox(children[0])) return {stage:"stack-children"};
   const fingerprint = headerLabels(children[0], isBox, isText).join("|");
-  if (fingerprint !== "Subagents|Shell|esc" && fingerprint !== "Subagents|Shell|Terminals|esc") return {stage:"header-fingerprint"};
-  // The pinned JSX places Subagents immediately after the header, then Shell,
-  // optional Terminals and the hints row. Inactive tabs are hidden placeholders.
-  // Only cap the Subagents scrollbox when that exact layout is present.
-  const expectedChildren = fingerprint === "Subagents|Shell|Terminals|esc" ? 5 : 4;
+  const childCounts = {
+    "Subagents|Shell|esc": 4,
+    "Subagents|Shell|Terminals|esc": 5,
+    "Subagents|Shell|Scripts|esc": 5,
+    "Subagents|Shell|Scripts|Terminals|esc": 6,
+  };
+  const expectedChildren = childCounts[fingerprint];
+  if (!expectedChildren) return {stage:"header-fingerprint"};
+  // The pinned JSX places Subagents immediately after the header, then the
+  // known Shell / optional Scripts / optional Terminals positions and hints.
+  // Inactive tabs are hidden placeholders; only this exact layout is eligible.
   const candidate = children[1];
   const footer = children.at(-1);
   const inactive = children.slice(2,-1);
