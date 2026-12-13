@@ -199,7 +199,8 @@ function headerLabels(node, isBox, isText, depth = 0) {
   return node.getChildren().flatMap(child => headerLabels(child, isBox, isText, depth + 1));
 }
 
-function inspectComposer(anchor, isBox, isText, isScroll = () => false) {
+function inspectComposer(anchor, isBox, isText, isScroll = () => false, hostVersion = "2.3.2") {
+  if (!isSupportedHostVersion(hostVersion)) return {stage:"unsupported-host"};
   const parent = anchor?.parent;
   if (!anchor) return {stage:"anchor-missing"};
   if (!parent || typeof parent.getChildren !== "function") return {stage:"parent-missing"};
@@ -219,24 +220,30 @@ function inspectComposer(anchor, isBox, isText, isScroll = () => false) {
   if (children.length < 2 || !isBox(children[0])) return {stage:"stack-children"};
   const fingerprint = headerLabels(children[0], isBox, isText).join("|");
   const childCounts = {
-    "Subagents|Shell|esc": 4,
-    "Subagents|Shell|Terminals|esc": 5,
-    "Subagents|Shell|Scripts|esc": 5,
-    "Subagents|Shell|Scripts|Terminals|esc": 6,
+    "2.3.2": {
+      "Subagents|Shell|esc": 4,
+      "Subagents|Shell|Terminals|esc": 5,
+    },
+    "2.5.1": {
+      // Child-only composition omits the Scripts label but retains its
+      // fixed JSX slot. The conditional Terminals Show also occupies one
+      // slot whether registered or not.
+      "Subagents|Shell|esc": 6,
+      "Subagents|Shell|Terminals|esc": 6,
+    },
   };
-  const expectedChildren = childCounts[fingerprint];
+  const expectedChildren = childCounts[hostVersion][fingerprint];
   if (!expectedChildren) return {stage:"header-fingerprint"};
-  // The pinned JSX places Subagents immediately after the header, then the
-  // known Shell / optional Scripts / optional Terminals positions and hints.
-  // Inactive tabs are hidden placeholders; only this exact layout is eligible.
+  if (children.length !== expectedChildren) return {stage:"stack-child-count"};
+  // The header is immediately followed by Subagents. Every remaining
+  // tab position is an inactive placeholder when Subagents is active.
   const candidate = children[1];
   const footer = children.at(-1);
   const inactive = children.slice(2,-1);
   let list;
-  if (children.length === expectedChildren && isScroll(candidate) &&
-      candidate.visible === true && isBox(footer) && footer.visible === true &&
-      footer.primaryAxis === "row" &&
-      inactive.every(node => node.visible === false)) {
+  if (isScroll(candidate) && candidate.visible === true &&
+      isBox(footer) && footer.visible === true && footer.primaryAxis === "row" &&
+      inactive.every(node => node?.visible === false)) {
     list = candidate;
   }
   return {stage:"match",target:{outer,inner,stack,list,listHeight:list ? compactListHeight(list) : undefined}};
@@ -248,8 +255,8 @@ export function compactListHeight(list) {
   return Math.max(1, Math.min(5, list.getChildren().filter(node => node.visible === true).length));
 }
 
-export function findComposer(anchor, isBox, isText, isScroll) {
-  return inspectComposer(anchor, isBox, isText, isScroll).target;
+export function findComposer(anchor, isBox, isText, isScroll, hostVersion = "2.3.2") {
+  return inspectComposer(anchor, isBox, isText, isScroll, hostVersion).target;
 }
 
 /**
@@ -293,9 +300,9 @@ function dimension(value) {
 }
 
 // Bounded snapshot around our own marker. Never serialize arbitrary nodes.
-export function diagnoseComposer(anchor, isBox, isText) {
+export function diagnoseComposer(anchor, isBox, isText, hostVersion = "2.3.2") {
   let matchStage;
-  try { matchStage = inspectComposer(anchor, isBox, isText).stage; }
+  try { matchStage = inspectComposer(anchor, isBox, isText, undefined, hostVersion).stage; }
   catch { matchStage = "inspection-error"; }
   const result = {schema:1,matchStage,ancestors:[],truncated:false};
   let budget = 160;
@@ -370,7 +377,7 @@ export function diagnoseComposer(anchor, isBox, isText) {
 }
 
 export function restoreComposer(target) {
-  // Pinned v2.3.2 defaults; these OpenTUI 0.9.12 setters have no public getters.
+  // Values pinned by both host Composer sources and their OpenTUI typechecks.
   // Use only in an isolated experiment, not alongside other layout modifiers.
   let ok = true;
   const changes = [[target.inner,"paddingTop",1],[target.inner,"paddingBottom",1],[target.stack,"gap",1]];

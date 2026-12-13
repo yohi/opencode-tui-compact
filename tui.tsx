@@ -74,7 +74,7 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
       const route = ctx.ui.router.current();
       const session = ctx.data.session.get(props.sessionID);
       const active = route.type === "session" && route.sessionID === props.sessionID && !!session?.parentID;
-      const next = active ? findComposer(anchor, isBox, isText, isScroll) : undefined;
+      const next = active ? findComposer(anchor, isBox, isText, isScroll, ctx.app.version) : undefined;
       if (applied && !sameComposer(applied.target, next)) {
         if (!restore()) {
           disabled = true;
@@ -127,7 +127,7 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
           const route = ctx.ui.router.current();
           const session = ctx.data.session.get(props.sessionID);
           if (route.type !== "session" || route.sessionID !== props.sessionID || !session?.parentID) return;
-          const snapshot = diagnoseComposer(anchor, isBox, isText);
+          const snapshot = diagnoseComposer(anchor, isBox, isText, ctx.app.version);
           const directory = mkdtempSync(join(tmpdir(), "opencode-tui-compact-"));
           const path = join(directory, "composer.json");
           writeFileSync(path, JSON.stringify(snapshot, null, 2) + "\n", {mode:0o600,flag:"wx"});
