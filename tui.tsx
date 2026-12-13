@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Plugin } from "@opencode/plugin/tui";
 import { BoxRenderable, TextRenderable, ScrollBoxRenderable } from "@opentui/core";
 import { createMemo, createSignal, onMount, onCleanup, Show } from "solid-js";
-import { modelStatusParts, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, sessionMetricParts, toneColor, displayOptions, statusLayout, observeRenderRows, planComposer, sameComposerPlan } from "./poc.mjs";
+import { isSupportedHostVersion, modelStatusParts, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, sessionMetricParts, toneColor, displayOptions, statusLayout, observeRenderRows, planComposer, sameComposerPlan } from "./poc.mjs";
 
 type Context = Plugin.Context;
 const isBox = (node: unknown) => node instanceof BoxRenderable;
@@ -74,7 +74,7 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
       const route = ctx.ui.router.current();
       const session = ctx.data.session.get(props.sessionID);
       const active = route.type === "session" && route.sessionID === props.sessionID && !!session?.parentID;
-      const next = active ? findComposer(anchor, isBox, isText, isScroll) : undefined;
+      const next = active ? findComposer(anchor, isBox, isText, isScroll, ctx.app.version) : undefined;
       if (applied && !sameComposer(applied.target, next)) {
         if (!restore()) {
           disabled = true;
@@ -127,7 +127,7 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
           const route = ctx.ui.router.current();
           const session = ctx.data.session.get(props.sessionID);
           if (route.type !== "session" || route.sessionID !== props.sessionID || !session?.parentID) return;
-          const snapshot = diagnoseComposer(anchor, isBox, isText);
+          const snapshot = diagnoseComposer(anchor, isBox, isText, ctx.app.version);
           const directory = mkdtempSync(join(tmpdir(), "opencode-tui-compact-"));
           const path = join(directory, "composer.json");
           writeFileSync(path, JSON.stringify(snapshot, null, 2) + "\n", {mode:0o600,flag:"wx"});
@@ -175,8 +175,8 @@ function ChildProbe(props: { context: Context; sessionID: string }) {
 export default Plugin.define({
   id: "yohi.opencode-tui-compact.poc",
   setup(context) {
-    // Never operate on unverified host versions. No app/server config writes.
-    if (context.app.version !== "2.3.2") return;
+    // Allow only the observed host and exact compatibility candidate. No app/server config writes.
+    if (!isSupportedHostVersion(context.app.version)) return;
     return context.ui.slot({
       append: "session.composer.top",
       render: (props) => (

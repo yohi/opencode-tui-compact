@@ -1,13 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EventEmitter } from "node:events";
-import { modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, compactListHeight, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics, statusLayout, observeRenderRows, planComposer, sameComposerPlan, displayOptions, statusTone, contextTone, toneColor, modelStatusParts, sessionMetricParts } from "../poc.mjs";
+import { isSupportedHostVersion, modelLabel, findComposer, shrinkComposer, restoreComposer, diagnoseComposer, compactListHeight, sameComposer, resolveMode, showProbeState, showSessionMetrics, executionLabel, observedModelMetrics, formatSessionMetrics, statusLayout, observeRenderRows, planComposer, sameComposerPlan, displayOptions, statusTone, contextTone, toneColor, modelStatusParts, sessionMetricParts } from "../poc.mjs";
+
+test("host version matcher accepts only verified exact versions", ()=>{
+  for (const version of ["2.3.2","2.5.1"]) assert.equal(isSupportedHostVersion(version),true);
+  for (const version of ["2.4.2","2.5.0","2.5.2","2.6.0","2.5.1-preview.1","",undefined,null,2.5]) {
+    assert.equal(isSupportedHostVersion(version),false);
+  }
+});
 
 function makeFixture(labels = ["Subagents","Shell","Terminals","esc"]) {
   const box = (...children) => ({kind:"box",visible:true,getChildren:()=>children,paddingTop:1,paddingBottom:1,gap:1});
   const text = value => ({kind:"text",visible:true,plainText:value,chunks:[]});
   const header = box(box(...labels.slice(0,-1).map(text)),text(labels.at(-1)));
-  const stack = box(header,box(),box());
+  const subagents = box();
+  const shell = {kind:"placeholder",visible:false};
+  const terminals = {kind:"placeholder",visible:false};
+  const footer = box();
+  footer.primaryAxis = "row";
+  const stack = labels.includes("Terminals")
+    ? box(header,subagents,shell,terminals,footer)
+    : box(header,subagents,shell,footer);
   const inner = box(stack);
   const outer = box(inner);
   const anchor = box();
@@ -108,9 +122,114 @@ function liveFixture(count=1, tabs=3) {
   f.stack.getChildren=()=>children;
   const isBox=n=>n?.kind==="box"||n?.kind==="scroll";
   const isScroll=n=>n?.kind==="scroll";
-  return {...f,rows,list,children,isBox,isScroll};
+  return {...f,rows,list,children,isBox,isScroll,hostVersion:"2.3.2"};
 }
-const match=f=>findComposer(f.anchor,f.isBox,f.isText,f.isScroll);
+const match=f=>findComposer(f.anchor,f.isBox,f.isText,f.isScroll,f.hostVersion);
+
+function childComposerFixture({active="Subagents",terminals=false}={}) {
+  const labels=terminals
+    ? ["Subagents","Shell","Terminals","esc"]
+    : ["Subagents","Shell","esc"];
+  const f=makeFixture(labels);
+  const rows=[f.box()];
+  const subagents=f.box(...rows);
+  subagents.kind="scroll";subagents.maxHeight=5;
+  subagents.getChildren=()=>rows;
+  const shell=f.box();shell.kind="scroll";shell.maxHeight=5;
+  const scripts={kind:"placeholder",visible:false};
+  const terminal=f.box();terminal.kind="scroll";terminal.maxHeight=5;
+  const terminalSlot={kind:"placeholder",visible:false};
+  const footer=f.box();footer.primaryAxis="row";
+  subagents.visible=active==="Subagents";
+  shell.visible=active==="Shell";
+  terminal.visible=active==="Terminals";
+  const children=terminals
+    ? [f.stack.getChildren()[0],subagents,shell,scripts,terminal,footer]
+    : [f.stack.getChildren()[0],subagents,shell,scripts,terminalSlot,footer];
+  f.stack.getChildren=()=>children;
+  const isBox=n=>n?.kind==="box"||n?.kind==="scroll";
+  const isScroll=n=>n?.kind==="scroll";
+  return {...f,children,subagents,shell,scripts,terminal,terminalSlot,isBox,isScroll,hostVersion:"2.5.1"};
+}
+
+test("2.5.1 Child Session recognizes Scripts placeholder without a Scripts tab label",()=>{
+  for (const terminals of [false,true]) {
+    const f=childComposerFixture({terminals});
+    const target=match(f);
+    assert.equal(target?.list,f.subagents);
+    assert.equal(shrinkComposer(target).ok,true);
+    assert.equal(f.subagents.maxHeight,1);
+    assert.equal(f.shell.maxHeight,5);
+    assert.equal(f.scripts.visible,false);
+    assert.equal(terminals ? f.terminal.visible : f.terminalSlot.visible,false);
+    if (terminals) assert.equal(f.terminal.maxHeight,5);
+    assert.equal(restoreComposer(target),true);
+  }
+});
+
+test("2.5.1 Child Session with Shell or Terminals active does not cap its ScrollBox",()=>{
+  for (const active of ["Shell","Terminals"]) {
+    const f=childComposerFixture({active,terminals:true});
+    const target=match(f);
+    assert.equal(target.list,undefined);
+    shrinkComposer(target);
+    assert.equal(f.subagents.maxHeight,5);
+    assert.equal(f.shell.maxHeight,5);
+    assert.equal(f.terminal.maxHeight,5);
+  }
+});
+
+test("2.5.1 Child Session rejects a Scripts label or an unexpected sibling",()=>{
+  const labeled=childComposerFixture();
+  const labels=["Subagents","Shell","Scripts","esc"];
+  const header=labeled.box(
+    labeled.box(...labels.slice(0,-1).map(value=>({kind:"text",visible:true,plainText:value}))),
+    {kind:"text",visible:true,plainText:"esc"},
+  );
+  labeled.stack.getChildren=()=>[
+    header,
+    ...labeled.children.slice(1),
+  ];
+  assert.equal(match(labeled),undefined);
+
+  const extra=childComposerFixture();
+  extra.stack.getChildren=()=>[...extra.children.slice(0,-1),extra.box(),extra.children.at(-1)];
+  assert.equal(match(extra),undefined);
+});
+
+test("2.5.1 Child Session rejects a visible non-Subagents position for list resizing",()=>{
+  const f=childComposerFixture();
+  f.scripts.visible=true;
+  const target=match(f);
+  assert.equal(target.list,undefined);
+  shrinkComposer(target);
+  assert.equal(f.subagents.maxHeight,5);
+  assert.equal(f.shell.maxHeight,5);
+});
+
+test("2.5.1 Child Session tree is not accepted under the 2.3.2 contract",()=>{
+  const f=childComposerFixture();
+  assert.equal(findComposer(f.anchor,f.isBox,f.isText,f.isScroll,"2.3.2"),undefined);
+});
+
+test("unsupported Host versions are rejected by the composer matcher and diagnostics",()=>{
+  const f=childComposerFixture();
+  assert.equal(findComposer(f.anchor,f.isBox,f.isText,f.isScroll,"2.5.2"),undefined);
+  assert.equal(diagnoseComposer(f.anchor,f.isBox,f.isText,"2.5.2").matchStage,"unsupported-host");
+  assert.equal(f.inner.paddingTop,1);
+  assert.equal(f.stack.gap,1);
+});
+
+test("2.5.1 tab change restores the previously compacted Subagents list",()=>{
+  const f=childComposerFixture();
+  const previous=match(f);
+  shrinkComposer(previous);
+  f.subagents.visible=false;
+  f.shell.visible=true;
+  assert.equal(sameComposer(previous,match({...f,active:"Shell"})),false);
+  assert.equal(restoreComposer(previous),true);
+  assert.equal(f.subagents.maxHeight,5);
+});
 
 test("observed host tree: one row, empty chunks, visible Subagents scrollbox", ()=>{
   const f=liveFixture();

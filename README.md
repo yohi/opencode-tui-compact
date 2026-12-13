@@ -2,7 +2,7 @@
 
 An OpenCode TUI plugin for compact child-session panes. See the [GitHub releases](https://github.com/yohi/opencode-tui-compact/releases) for published versions.
 
-**Alpha — supported target: OpenCode 2.3.2, observed OpenTUI 0.9.12.** The plugin is experimental; other versions and platforms are not certified. Linux with Herdr is the observed environment, but Herdr is not required by the plugin. See [compatibility and limitations](docs/compatibility.md).
+**Alpha — supported target: OpenCode 2.3.2, observed OpenTUI 0.9.12.** OpenCode 2.5.1 is an explicitly gated compatibility candidate using OpenTUI 0.9.13; runtime acceptance is not yet established. The plugin is experimental; other versions and platforms are not certified. Linux with Herdr is the observed environment, but Herdr is not required by the plugin. See [compatibility and limitations](docs/compatibility.md).
 
 ## Features
 
@@ -22,7 +22,7 @@ New releases produced by the package publication workflow are distributed throug
 
 ### Source checkout (older releases or development)
 
-Use an isolated OpenCode 2.3.2 configuration/TUI first. Choose a **published tag** from [Releases](https://github.com/yohi/opencode-tui-compact/releases), not an unmerged Release PR or a candidate package version.
+Use an isolated OpenCode 2.3.2 configuration/TUI first. OpenCode 2.5.1 is enabled by the exact-version gate for compatibility evaluation, but is not runtime-certified; use it only in an isolated test environment until the acceptance results below are completed. Choose a **published tag** from [Releases](https://github.com/yohi/opencode-tui-compact/releases), not an unmerged Release PR or a candidate package version.
 
 ```sh
 git clone https://github.com/yohi/opencode-tui-compact.git

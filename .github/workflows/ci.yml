@@ -35,6 +35,10 @@ jobs:
     name: TSX host API typecheck
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        host: ["2.3.2", "2.5.1"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -43,5 +47,5 @@ jobs:
         with:
           node-version: "26"
           package-manager-cache: false
-      - name: Check TSX against published host types
-        run: npm run typecheck
+      - name: Check TSX against published OpenCode ${{ matrix.host }} types
+        run: npm run typecheck -- ${{ matrix.host }}
